@@ -17,8 +17,8 @@ The branch also makes the CLI reject a zero-change experimental output and remov
 | Rust CLIP | Candle CLIP ViT-B/32 vision tower with checked safetensors; differentiable feature objective; hardened cosine divergence, frequency shaping and transformations | A surrogate encoder objective, not a demonstrated editing defense; its bilinear preprocessing differs from canonical CLIP |
 | Integrity | Schema-2 manifest, size and SHA-256 verification, local-use approval, no pickle execution | A checksum does not authenticate the publisher or grant a weight license |
 | Desktop | Explicit action with model and manifest selected in Technical > Model Library; separate PNG/sidecar | Feature build and companion CLI required; no model is shipped |
-| Hardware | CPU path; 1,048,576-pixel and 4096-side limits; synchronous CLI subprocess on worker thread | CPU optimization can take minutes; desktop cancellation does not yet stop the subprocess |
-| Validation | Pixel quality, transform durability, optional model checks and typed `not tested` results | No controlled protected-versus-editor benchmark has been completed |
+| Hardware | CPU path; 1,048,576-pixel and 4096-side limits; synchronous CLI subprocess on worker thread | CPU optimization can take minutes; Phase 2 desktop cancellation stops its subprocess; direct CLI Ctrl+C is not wired |
+| Validation | Pixel quality, transform durability, optional model checks and typed `not tested` results | The [Phase 2 paired editing pilot](PHASE2_PILOT.md) found no reliable resistance on its one-photo local editor task |
 
 The implementation uses existing Rust crates and an optional feature; no new Python runtime or model is bundled. The separate desktop action does not become a protection preset merely because it produces altered pixels.
 

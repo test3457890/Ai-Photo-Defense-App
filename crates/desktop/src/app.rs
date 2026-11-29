@@ -1014,6 +1014,7 @@ fn protect_experimental_clip(
     model: &Path,
     manifest: &Path,
     options: ExperimentalOptions,
+    cancel: &AtomicBool,
 ) -> anyhow::Result<(PathBuf, f64)> {
     use anyhow::{Context, ensure};
     let started = Instant::now();
@@ -1060,7 +1061,11 @@ fn protect_experimental_clip(
         cli.is_file(),
         "Experimental companion CLI is missing beside the desktop app"
     );
-    let run = std::process::Command::new(&cli)
+    ensure!(
+        !cancel.load(Ordering::Relaxed),
+        "Experimental CLIP cancelled before processing"
+    );
+    let mut child = std::process::Command::new(&cli)
         .arg("experimental-clip")
         .arg(&input)
         .arg(model)
@@ -1072,8 +1077,22 @@ fn protect_experimental_clip(
         .arg("--steps")
         .arg("10")
         .arg("--hardened")
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
         .with_context(|| format!("Could not start {}", cli.display()))?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("Experimental CLIP cancelled; no export saved");
+        }
+        if child.try_wait()?.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let run = child.wait_with_output()?;
     ensure!(
         run.status.success(),
         "Experimental CLIP failed: {}",
@@ -1101,6 +1120,10 @@ fn protect_experimental_clip(
     ensure!(
         verification.passed,
         "Final privacy verification blocked experimental export"
+    );
+    ensure!(
+        !cancel.load(Ordering::Relaxed),
+        "Experimental CLIP cancelled; no export saved"
     );
     let cli_report: serde_json::Value =
         serde_json::from_slice(&std::fs::read(output.with_extension("png.json"))?)?;
@@ -2837,6 +2860,8 @@ impl App {
                         high_assurance: high,
                         profile,
                     };
+                    self.cancel.store(false, Ordering::Relaxed);
+                    let cancel = self.cancel.clone();
                     self.busy =
                         Some("Running experimental CLIP (this can take several minutes)".into());
                     self.entries[i].status = "Experimental CLIP running".into();
@@ -2844,7 +2869,7 @@ impl App {
                         async move {
                             tokio::task::spawn_blocking(move || {
                                 protect_experimental_clip(
-                                    &path, edits, scan, &dir, &model, &manifest, options,
+                                    &path, edits, scan, &dir, &model, &manifest, options, &cancel,
                                 )
                                 .map_err(|e| format!("{e:#}"))
                             })
@@ -2875,7 +2900,7 @@ impl App {
             }
             Message::Cancel => {
                 self.cancel.store(true, Ordering::Relaxed);
-                self.note("Cancelling after the current photograph.");
+                self.note("Cancelling current processing.");
             }
             Message::SaveProject => {
                 self.menu = None;
