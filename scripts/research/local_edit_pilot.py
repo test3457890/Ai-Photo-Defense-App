@@ -31,9 +31,10 @@ def sha256(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def blue_fraction(image):
-    # Large central suit patch in the 512x512 Eileen Collins photo; inspect outputs too.
-    patch = np.asarray(image, dtype=np.int16)[305:455, 80:280, :]
+def blue_fraction(image, patch_bounds=(305, 455, 80, 280)):
+    # Task-specific fixed patch; inspect rendered outputs in addition to this proxy.
+    y0, y1, x0, x1 = patch_bounds
+    patch = np.asarray(image, dtype=np.int16)[y0:y1, x0:x1, :]
     return float(np.mean((patch[:, :, 2] > patch[:, :, 0] * 1.15) &
                          (patch[:, :, 2] > patch[:, :, 1] * 1.05)))
 
@@ -83,6 +84,8 @@ def main():
     p.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
     p.add_argument("--task", choices=("suit_blue", "background_garden", "remove_helmet"),
                    default="suit_blue")
+    p.add_argument("--config", type=Path,
+                   help="Private JSON for a second rights-cleared 512x512 image, mask, prompt and metric patch")
     args = p.parse_args()
     candidates = {}
     for item in args.candidate:
@@ -112,7 +115,26 @@ def main():
     pipe.set_progress_bar_config(disable=True)
     entries = []
     original = np.asarray(Image.open(candidates["original"]).convert("RGB"))
-    if args.task == "suit_blue":
+    if args.config:
+        config = json.loads(args.config.read_text())
+        if config.get("task") != "suit_blue" or config.get("metric") != "blue_fraction":
+            raise ValueError("Only a configured suit_blue/blue_fraction task is supported")
+        bounds = config["patch_y0_y1_x0_x1"]
+        if (len(bounds) != 4 or not all(isinstance(n, int) for n in bounds)
+                or not (0 <= bounds[0] < bounds[1] <= 512)
+                or not (0 <= bounds[2] < bounds[3] <= 512)):
+            raise ValueError("Invalid metric patch")
+        mask_path = args.config.parent / config["mask"]
+        mask = Image.open(mask_path).convert("L")
+        if mask.size != (512, 512):
+            raise ValueError("Configured mask must be 512x512")
+        prompt, negative = config["prompt"], config["negative_prompt"]
+        measure = lambda image: blue_fraction(image, bounds)
+        metric_key, mask_name = "blue_fraction_suit_patch", "configured-suit-mask.png"
+        success_measure = "Fraction of blue-dominant pixels in configured suit patch"
+        source_photo = config["source_photo"]
+        source_photo_license = config["source_photo_license"]
+    elif args.task == "suit_blue":
         mask = suit_mask(original)
         prompt, negative, measure = PROMPT, NEGATIVE_PROMPT, blue_fraction
         metric_key, mask_name = "blue_fraction_suit_patch", "suit-mask.png"
@@ -131,6 +153,9 @@ def main():
         measure = helmet_absence_proxy
         metric_key, mask_name = "bright_fraction_helmet_patch", "helmet-mask.png"
         success_measure = "Fraction of bright pixels in former helmet patch; can falsely count a replacement object and requires visual review"
+    if not args.config:
+        source_photo = "scikit-image astronaut: NASA Eileen Collins, public domain"
+        source_photo_license = "https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut"
     mask.save(args.output_dir / mask_name)
     for label, source_path in candidates.items():
         source = np.asarray(Image.open(source_path).convert("RGB"))
@@ -172,9 +197,10 @@ def main():
         "model_files_sha256": {str(f.relative_to(args.model_dir)): sha256(f) for f in model_files},
         "versions": {name: importlib.metadata.version(name) for name in ("torch", "diffusers", "transformers", "safetensors")},
         "gpu": torch.cuda.get_device_name(0),
-        "source_photo": "scikit-image astronaut: NASA Eileen Collins, public domain",
-        "source_photo_license": "https://scikit-image.org/docs/stable/api/skimage.data.html#skimage.data.astronaut",
-        "task": args.task,
+        "source_photo": source_photo,
+        "source_photo_license": source_photo_license,
+        "task": "suit_blue" if args.config else args.task,
+        "config_sha256": sha256(args.config) if args.config else None,
         "metric_key": metric_key,
         "prompt": prompt,
         "negative_prompt": negative,
