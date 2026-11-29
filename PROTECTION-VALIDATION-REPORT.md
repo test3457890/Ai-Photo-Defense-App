@@ -34,3 +34,18 @@ No local weights for the following models are bundled or installed on this machi
 - **Face swapping / Deepfakes:** SimSwap, DeepFaceLab (**Unsupported** locally)
 - **Diffusion reconstruction / AI training:** Stable Diffusion, FLUX, DreamBooth, LoRA (**Not tested** / **Unsupported** locally)
 - **Voice-cloning & physical wake-word devices:** No cloning systems or physical Siri/Google/Alexa/Meta devices tested (prior `PART5_VALIDATION_REPORT.md` already proved ECAPA-only voice perturbation does not transfer to x-vector).
+
+---
+
+## 4. User-supplied hosted-editor check (2026-11-28)
+
+A user supplied six screenshots of generated edits from two personal race photos: the first three were attributed to Gemini and the last three to ChatGPT. The screenshots are not committed because they show identifiable people. This is a qualitative observation, not a controlled benchmark; the exact files uploaded to each service, prompts, model versions, and service settings were not independently captured.
+
+| Service | Supplied results | Visible observation |
+|---|---:|---|
+| Gemini | 3 images | Generated edited versions of both photos. In the race selfie, foreground red shirts became blue. The other photo was also altered, though its red mascot shirt remained red in the supplied Gemini result. |
+| ChatGPT | 3 images | Generated edited versions of both photos. In the race selfie, foreground red shirts became blue. In the other photo, the mascot's red shirt became blue. |
+
+In the separate local CLI run on those two photos, `export --format png` removed detected EXIF and ICC blocks, but both exports had **decoded-pixel MSE 0 and SSIM 1.0** against their originals. The `protect` command refused to run because no validated defense model adapter was installed. Thus these screenshots show that the metadata-free exports did **not** prevent hosted AI image editing. They do not evaluate the optional experimental CLIP algorithm, because it was not applied to these photos.
+
+**Status:** No AI-edit resistance is demonstrated. Keep the protection presets disabled and label metadata-free exports as privacy exports. Future efficacy claims require actual defense-produced candidates, a recorded original/candidate pairing, identical prompts and service settings, and repeat trials against held-out editors.
