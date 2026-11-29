@@ -481,6 +481,8 @@ pub enum Message {
         all: bool,
     },
     Exported(Vec<(usize, Result<ExportState, String>)>),
+    ExperimentalProtect,
+    ExperimentalProtected(usize, Result<(PathBuf, f64), String>),
     Cancel,
     SaveProject,
     ProjectSaved(Result<PathBuf, String>),
@@ -661,6 +663,7 @@ pub struct App {
     pub face_model_path: Option<PathBuf>,
     pub clip_model_path: Option<PathBuf>,
     pub clip_manifest_path: Option<PathBuf>,
+    pub experimental_export: Option<(usize, PathBuf, f64)>,
     pub batch_validation: Vec<String>,
     pub show_wizard: bool,
     pub wizard_step: u8,
@@ -993,6 +996,128 @@ fn unique_out(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         })
         .find(|p| !p.exists())
         .unwrap_or_else(|| dir.join(format!("{stem}-private-x.{ext}")))
+}
+
+#[cfg(feature = "experimental-clip")]
+fn protect_experimental_clip(
+    path: &Path,
+    mut edits: EditStack,
+    scan: Option<ScanState>,
+    dir: &Path,
+    model: &Path,
+    manifest: &Path,
+    auto_redact: bool,
+    high_assurance: bool,
+    profile: &Profile,
+) -> anyhow::Result<(PathBuf, f64)> {
+    use anyhow::{Context, ensure};
+    let started = Instant::now();
+    let source = photo_core::load(path)?;
+    if auto_redact {
+        let staged = source.with_pixels(edits.render(&source.pixels)?);
+        let found = photo_pipeline::scan_photo(&staged, profile).findings;
+        if let Some(op) = photo_pipeline::conceal_findings(&found, profile.redaction, 4) {
+            edits.push(op)?;
+        }
+    }
+    if high_assurance {
+        let risks = photo_pipeline::pre_export_review(
+            &edits,
+            scan.as_ref().map(|s| (&s.report, s.dismissed.as_slice())),
+            auto_redact,
+        );
+        ensure!(
+            risks.is_empty(),
+            "High-assurance review blocked experimental export: {}",
+            risks.join("; ")
+        );
+    }
+    let prepared = photo_pipeline::prepare(&source, &edits, ExportFormat::Png, 95, profile)?;
+    ensure!(
+        prepared.report.verification.passed,
+        "Privacy verification blocked experimental export"
+    );
+    ensure!(
+        u64::from(prepared.rendered.width()) * u64::from(prepared.rendered.height()) <= 1_048_576,
+        "Experimental CLIP accepts at most one megapixel after edits; resize the photo first"
+    );
+    let temp = tempfile::tempdir()?;
+    let input = temp.path().join("edited-private.png");
+    let output = temp.path().join("experimental.png");
+    std::fs::write(&input, &prepared.bytes)?;
+    let cli = std::env::current_exe()?.with_file_name(if cfg!(windows) {
+        "photo-defense.exe"
+    } else {
+        "photo-defense"
+    });
+    ensure!(
+        cli.is_file(),
+        "Experimental companion CLI is missing beside the desktop app"
+    );
+    let run = std::process::Command::new(&cli)
+        .arg("experimental-clip")
+        .arg(&input)
+        .arg(model)
+        .arg(manifest)
+        .arg("--output")
+        .arg(&output)
+        .arg("--epsilon")
+        .arg("8")
+        .arg("--steps")
+        .arg("10")
+        .arg("--hardened")
+        .output()
+        .with_context(|| format!("Could not start {}", cli.display()))?;
+    ensure!(
+        run.status.success(),
+        "Experimental CLIP failed: {}",
+        String::from_utf8_lossy(&run.stderr).trim()
+    );
+    let bytes = std::fs::read(&output)?;
+    let protected = photo_core::decode_export(&bytes)?;
+    let quality = photo_core::quality(&prepared.rendered, &protected)?;
+    ensure!(
+        quality.mse_rgb > 0.0,
+        "No pixels changed; refusing to label output as experimental protection"
+    );
+    ensure!(
+        quality.max_channel_delta <= 8,
+        "Experimental output exceeded its 8/255 pixel budget"
+    );
+    let verification = photo_pipeline::verify(
+        &bytes,
+        &protected,
+        &edits,
+        &source.pixels,
+        ExportFormat::Png,
+        profile,
+    )?;
+    ensure!(
+        verification.passed,
+        "Final privacy verification blocked experimental export"
+    );
+    let cli_report: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(output.with_extension("png.json"))?)?;
+    let report = serde_json::json!({
+        "schema_version": 1,
+        "operation": "experimental CLIP export (not validated against AI editors)",
+        "original_source_hash": source.fingerprint,
+        "prepared_edit_hash": photo_core::fingerprint(&prepared.bytes),
+        "output_hash": photo_core::fingerprint(&bytes),
+        "quality_vs_prepared_edit": quality,
+        "privacy_verification": verification,
+        "cli_experiment": cli_report,
+        "ai_efficacy": "not evaluated",
+        "warning": "Measurable pixel change is not evidence of resistance to AI editing, face swapping, or training"
+    });
+    let stem = format!("{}-experimental-clip", photo_core::safe_stem(path)?);
+    let saved = photo_core::save_unique(dir, &stem, "png", &bytes)?;
+    let report_path = saved.with_extension("png.json");
+    if let Err(e) = photo_core::save_new(&report_path, &serde_json::to_vec_pretty(&report)?) {
+        let _ = std::fs::remove_file(&saved);
+        return Err(e);
+    }
+    Ok((saved, started.elapsed().as_secs_f64() * 1000.0))
 }
 
 #[cfg(feature = "voice-protect")]
@@ -1406,6 +1531,7 @@ impl App {
             face_model_path: None,
             clip_model_path: None,
             clip_manifest_path: None,
+            experimental_export: None,
             batch_validation: vec![],
             show_wizard: true,
             wizard_step: 0,
@@ -2665,6 +2791,75 @@ impl App {
                         ""
                     }
                 ));
+            }
+            Message::ExperimentalProtect => {
+                #[cfg(not(feature = "experimental-clip"))]
+                {
+                    self.note("This build does not include experimental CLIP. Build desktop and CLI with --features experimental-clip.");
+                    return Task::none();
+                }
+                #[cfg(feature = "experimental-clip")]
+                {
+                    let Some(i) = self.selected else {
+                        self.note("Select a photograph first.");
+                        return Task::none();
+                    };
+                    let Some(model) = self.clip_model_path.clone() else {
+                        self.note(
+                            "Choose a reviewed CLIP model in Technical > Model Library first.",
+                        );
+                        return Task::none();
+                    };
+                    let Some(manifest) = self.clip_manifest_path.clone() else {
+                        self.note("Choose its reviewed license and checksum manifest in Technical > Model Library first.");
+                        return Task::none();
+                    };
+                    let dir = PathBuf::from(self.output_dir.trim());
+                    if !dir.is_dir() {
+                        self.note("Choose an existing output folder first.");
+                        return Task::none();
+                    }
+                    let entry = &self.entries[i];
+                    let (path, edits, scan) =
+                        (entry.path.clone(), entry.edits.clone(), entry.scan.clone());
+                    let (auto, high) = (self.auto_redact, self.high_assurance);
+                    let profile = profile_by_name(&self.profile);
+                    self.busy =
+                        Some("Running experimental CLIP (this can take several minutes)".into());
+                    self.entries[i].status = "Experimental CLIP running".into();
+                    return Task::perform(
+                        async move {
+                            tokio::task::spawn_blocking(move || {
+                                protect_experimental_clip(
+                                    &path, edits, scan, &dir, &model, &manifest, auto, high,
+                                    &profile,
+                                )
+                                .map_err(|e| format!("{e:#}"))
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(e.to_string()))
+                        },
+                        move |r| Message::ExperimentalProtected(i, r),
+                    );
+                }
+            }
+            Message::ExperimentalProtected(i, result) => {
+                self.busy = None;
+                match result {
+                    Ok((path, ms)) => {
+                        if let Some(entry) = self.entries.get_mut(i) {
+                            entry.status = "Experimental CLIP export verified".into();
+                        }
+                        self.experimental_export = Some((i, path.clone(), ms));
+                        self.note(format!("Experimental CLIP export saved: {}. AI-edit resistance is not yet validated.", short(&path)));
+                    }
+                    Err(error) => {
+                        if let Some(entry) = self.entries.get_mut(i) {
+                            entry.status = "Experimental protection failed".into();
+                        }
+                        self.note(format!("No experimental export saved: {error}"));
+                    }
+                }
             }
             Message::Cancel => {
                 self.cancel.store(true, Ordering::Relaxed);

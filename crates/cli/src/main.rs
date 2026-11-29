@@ -1252,12 +1252,21 @@ fn experimental_clip(
         q.max_channel_delta <= epsilon,
         "Quantized output exceeded perturbation budget"
     );
+    ensure!(
+        q.mse_rgb > 0.0,
+        "No pixels changed; refusing to publish an experimental protection export"
+    );
     let report = serde_json::json!({"schema_version":2,"operation":"experimental CLIP protection","hardened":hardened,"objective":obj_name,"settings":settings,"model":verified,"source_hash":photo.fingerprint,"output_hash":photo_core::fingerprint(&bytes),"quality":q,"feature_energy_before":energy_before,"loss_trace":result.trace,"ai_efficacy":"not evaluated","warnings":["Encoder feature change does not demonstrate resistance to downstream AI editing, training, recognition, or face swapping","Bilinear resize differs from canonical CLIP bicubic center crop preprocessing","Not a reproduction of any audited research defense"]});
+    let report_path = output.with_extension("png.json");
+    ensure!(
+        !output.exists() && !report_path.exists(),
+        "Experimental output or report already exists"
+    );
     save_new(output, &bytes)?;
-    save_new(
-        &output.with_extension("png.json"),
-        &serde_json::to_vec_pretty(&report)?,
-    )?;
+    if let Err(error) = save_new(&report_path, &serde_json::to_vec_pretty(&report)?) {
+        let _ = std::fs::remove_file(output);
+        return Err(error);
+    }
     println!(
         "Experimental output saved (hardened={hardened}). Baseline feature energy: {energy_before:.6}. AI efficacy: not evaluated."
     );
