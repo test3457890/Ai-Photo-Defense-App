@@ -35,6 +35,8 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--epsilon", type=int, default=8)
     parser.add_argument("--steps", type=int, default=40)
+    parser.add_argument("--objective", choices=("photoguard_target", "pca_minus"),
+                        default="photoguard_target")
     parser.add_argument("--mask", type=Path,
                         help="White edit region; optimize only visible unmasked pixels for inpainting")
     args = parser.parse_args()
@@ -68,7 +70,14 @@ def main():
     target_image = torch.zeros_like(x)  # neutral gray in [-1, 1]
     with torch.no_grad():
         target_latent = model.encode(target_image).latent_dist.mean.detach()
-        initial_distance = (model.encode(x * keep).latent_dist.mean - target_latent).square().mean().item()
+
+        def objective(tensor):
+            posterior = model.encode(tensor * keep).latent_dist
+            if args.objective == "pca_minus":
+                return (posterior.mean.square() + posterior.std.square()).mean()
+            return (posterior.mean - target_latent).square().mean()
+
+        initial_distance = objective(x).item()
     epsilon = args.epsilon / 255.0 * 2
     step_size = min(1.0 / 255.0 * 2, epsilon)
     candidate = x.detach().clone()
@@ -76,8 +85,7 @@ def main():
     t0 = time.perf_counter()
     for _ in range(args.steps):
         candidate.requires_grad_(True)
-        latent = model.encode(candidate * keep).latent_dist.mean
-        distance = (latent - target_latent).square().mean()
+        distance = objective(candidate)
         grad = torch.autograd.grad(distance, candidate)[0]
         with torch.no_grad():
             candidate = candidate - step_size * grad.sign() * keep
@@ -94,8 +102,16 @@ def main():
     Image.fromarray(output_u8).save(args.output)
     report = {
         "schema_version": 1,
-        "method": "PhotoGuard-style masked-image VAE encoder target attack (original reimplementation)" if args.mask else "VAE encoder target attack without inpainting mask",
-        "source_method": "https://github.com/MadryLab/photoguard",
+        "method": ("PCA-minus VAE posterior objective (mask-aware adaptation)" if args.mask else "PCA-minus VAE posterior objective")
+                  if args.objective == "pca_minus" else
+                  ("PhotoGuard-style masked-image VAE encoder target attack (original reimplementation)" if args.mask else "VAE encoder target attack without inpainting mask"),
+        "objective": args.objective,
+        "source_method": ("https://github.com/Parth-Badgujar/diffusion-immunization" if args.objective == "pca_minus"
+                          else "https://github.com/MadryLab/photoguard"),
+        "source_commit": ("40ea2600f1bacb483a8d42be51052b4afbdf7833" if args.objective == "pca_minus"
+                          else "686bea75c786cb46c88fc396a0cd0ee3d7d28c2e"),
+        "method_difference": ("PCA-minus objective with mask-aware inpainting adapter and consistent [-1,1] pixel clamping; not the unmodified reference implementation"
+                              if args.objective == "pca_minus" else "Original encoder-objective reimplementation"),
         "edit_mask_sha256": sha256(args.mask) if args.mask else None,
         "source_sha256": sha256(args.image),
         "candidate_sha256": sha256(args.output),
