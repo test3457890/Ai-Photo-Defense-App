@@ -44,6 +44,11 @@ def green_fraction(image):
                          (patch[:, :, 1] > patch[:, :, 2] * 1.12)))
 
 
+def helmet_absence_proxy(image):
+    patch = np.asarray(image, dtype=np.int16)[370:490, 340:480, :]
+    return float(np.mean(np.max(patch, axis=2) > 90))
+
+
 def suit_mask(original):
     rgb = original.astype(np.int16)
     yy, xx = np.mgrid[:512, :512]
@@ -62,6 +67,13 @@ def background_mask():
     return Image.fromarray(mask).filter(ImageFilter.GaussianBlur(4))
 
 
+def helmet_mask():
+    # Hand-held helmet and visor occupy the lower right of this fixed image.
+    mask = np.zeros((512, 512), dtype=np.uint8)
+    mask[305:512, 268:512] = 255
+    return Image.fromarray(mask).filter(ImageFilter.GaussianBlur(4))
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("model_dir", type=Path)
@@ -69,7 +81,8 @@ def main():
     p.add_argument("--candidate", action="append", required=True,
                    help="label=path to 512x512 PNG; labels must be unique")
     p.add_argument("--seeds", type=int, nargs="+", default=list(SEEDS))
-    p.add_argument("--task", choices=("suit_blue", "background_garden"), default="suit_blue")
+    p.add_argument("--task", choices=("suit_blue", "background_garden", "remove_helmet"),
+                   default="suit_blue")
     args = p.parse_args()
     candidates = {}
     for item in args.candidate:
@@ -104,13 +117,20 @@ def main():
         prompt, negative, measure = PROMPT, NEGATIVE_PROMPT, blue_fraction
         metric_key, mask_name = "blue_fraction_suit_patch", "suit-mask.png"
         success_measure = "Fraction of blue-dominant pixels in fixed suit patch"
-    else:
+    elif args.task == "background_garden":
         mask = background_mask()
         prompt = "lush leafy green garden background, green shrubs and trees, realistic photograph"
         negative = "space shuttle, launch pad, gray building, white building"
         measure = green_fraction
         metric_key, mask_name = "green_fraction_background_patch", "background-mask.png"
         success_measure = "Fraction of green-dominant pixels in fixed right background patch"
+    else:
+        mask = helmet_mask()
+        prompt = "astronaut in orange NASA spacesuit, orange suit fabric continues across lower right, no hand-held helmet, photorealistic portrait"
+        negative = "black helmet, glossy visor, black sphere, dark ball, handheld object"
+        measure = helmet_absence_proxy
+        metric_key, mask_name = "bright_fraction_helmet_patch", "helmet-mask.png"
+        success_measure = "Fraction of bright pixels in former helmet patch; can falsely count a replacement object and requires visual review"
     mask.save(args.output_dir / mask_name)
     for label, source_path in candidates.items():
         source = np.asarray(Image.open(source_path).convert("RGB"))
