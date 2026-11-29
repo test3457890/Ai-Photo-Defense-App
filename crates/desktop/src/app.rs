@@ -999,6 +999,13 @@ fn unique_out(dir: &Path, stem: &str, ext: &str) -> PathBuf {
 }
 
 #[cfg(feature = "experimental-clip")]
+struct ExperimentalOptions {
+    auto_redact: bool,
+    high_assurance: bool,
+    profile: Profile,
+}
+
+#[cfg(feature = "experimental-clip")]
 fn protect_experimental_clip(
     path: &Path,
     mut edits: EditStack,
@@ -1006,25 +1013,23 @@ fn protect_experimental_clip(
     dir: &Path,
     model: &Path,
     manifest: &Path,
-    auto_redact: bool,
-    high_assurance: bool,
-    profile: &Profile,
+    options: ExperimentalOptions,
 ) -> anyhow::Result<(PathBuf, f64)> {
     use anyhow::{Context, ensure};
     let started = Instant::now();
     let source = photo_core::load(path)?;
-    if auto_redact {
+    if options.auto_redact {
         let staged = source.with_pixels(edits.render(&source.pixels)?);
-        let found = photo_pipeline::scan_photo(&staged, profile).findings;
-        if let Some(op) = photo_pipeline::conceal_findings(&found, profile.redaction, 4) {
+        let found = photo_pipeline::scan_photo(&staged, &options.profile).findings;
+        if let Some(op) = photo_pipeline::conceal_findings(&found, options.profile.redaction, 4) {
             edits.push(op)?;
         }
     }
-    if high_assurance {
+    if options.high_assurance {
         let risks = photo_pipeline::pre_export_review(
             &edits,
             scan.as_ref().map(|s| (&s.report, s.dismissed.as_slice())),
-            auto_redact,
+            options.auto_redact,
         );
         ensure!(
             risks.is_empty(),
@@ -1032,7 +1037,8 @@ fn protect_experimental_clip(
             risks.join("; ")
         );
     }
-    let prepared = photo_pipeline::prepare(&source, &edits, ExportFormat::Png, 95, profile)?;
+    let prepared =
+        photo_pipeline::prepare(&source, &edits, ExportFormat::Png, 95, &options.profile)?;
     ensure!(
         prepared.report.verification.passed,
         "Privacy verification blocked experimental export"
@@ -1090,7 +1096,7 @@ fn protect_experimental_clip(
         &edits,
         &source.pixels,
         ExportFormat::Png,
-        profile,
+        &options.profile,
     )?;
     ensure!(
         verification.passed,
@@ -2826,6 +2832,11 @@ impl App {
                         (entry.path.clone(), entry.edits.clone(), entry.scan.clone());
                     let (auto, high) = (self.auto_redact, self.high_assurance);
                     let profile = profile_by_name(&self.profile);
+                    let options = ExperimentalOptions {
+                        auto_redact: auto,
+                        high_assurance: high,
+                        profile,
+                    };
                     self.busy =
                         Some("Running experimental CLIP (this can take several minutes)".into());
                     self.entries[i].status = "Experimental CLIP running".into();
@@ -2833,8 +2844,7 @@ impl App {
                         async move {
                             tokio::task::spawn_blocking(move || {
                                 protect_experimental_clip(
-                                    &path, edits, scan, &dir, &model, &manifest, auto, high,
-                                    &profile,
+                                    &path, edits, scan, &dir, &model, &manifest, options,
                                 )
                                 .map_err(|e| format!("{e:#}"))
                             })
