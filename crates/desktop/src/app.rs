@@ -2133,6 +2133,7 @@ impl App {
             }
             Message::Remove(i) if i < self.entries.len() && self.busy.is_none() => {
                 self.entries.remove(i);
+                self.experimental_export = None;
                 self.selected = if self.entries.is_empty() {
                     None
                 } else {
@@ -2142,6 +2143,7 @@ impl App {
             }
             Message::ClearAll if self.busy.is_none() => {
                 self.entries.clear();
+                self.experimental_export = None;
                 self.selected = None;
                 self.dirty_project = true;
                 self.menu = None;
@@ -4016,6 +4018,7 @@ impl App {
             .collect();
         let missing = p.entries.len() - paths.len();
         self.entries.clear();
+        self.experimental_export = None;
         self.selected = None;
         self.profile = p.settings.profile.clone();
         self.quality = p.settings.quality;
