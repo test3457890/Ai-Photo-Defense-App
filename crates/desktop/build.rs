@@ -1,4 +1,4 @@
-//! Records versions of key dependencies from Cargo.lock for the Diagnostics Center.
+//! Records dependency versions for Diagnostics and embeds the Windows app icon.
 fn main() {
     let lock = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../Cargo.lock");
     println!("cargo:rerun-if-changed={}", lock.display());
@@ -41,4 +41,15 @@ fn main() {
     best.sort();
     let list: Vec<String> = best.into_iter().map(|(n, v)| format!("{n} {v}")).collect();
     println!("cargo:rustc-env=APD_DEPENDENCIES={}", list.join(", "));
+
+    println!("cargo:rerun-if-changed=../../assets/icons/app.ico");
+
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        winresource::WindowsResource::new()
+            .set_icon("../../assets/icons/app.ico")
+            .set("FileDescription", "AI Photo Defense")
+            .set("ProductName", "AI Photo Defense")
+            .compile()
+            .expect("failed to embed the AI Photo Defense Windows icon");
+    }
 }
