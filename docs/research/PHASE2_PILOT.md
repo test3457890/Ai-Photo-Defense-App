@@ -1,6 +1,6 @@
 # Phase 2 AI-defense pilot: measured editing outcomes
 
-Status: **experimental, no validated protection**. This research stays on `research/ai-defense-engine`; PR #20 remains draft. The installed stable application and `main` are unaffected. No photographs or model weights are in this repository.
+Status: **experimental, no validated protection**. The Phase 2 snapshot is on `research/ai-defense-engine`; PR #20 is ready for engineering review at the owner's request. Review readiness does not establish protection or authorize a release. New team work uses `research/ai-defense-integration`. The installed stable application and `main` are unaffected. No photographs or model weights are in this repository.
 
 ## What was run
 
