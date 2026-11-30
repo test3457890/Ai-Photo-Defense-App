@@ -1,5 +1,9 @@
 # Security review status
 
+## 2026-11-29 dependency advisory review
+
+CI found [RUSTSEC-2026-0620](https://rustsec.org/advisories/RUSTSEC-2026-0620.html) in two transitive versions of `curve25519-dalek`. The 5.0.0 copy was upgraded to patched 5.1.0. The remaining 4.1.3 copy comes through `c2pa -> ed25519-dalek 2.2.0`; its vulnerable AVX-512 backend can only be selected on nightly Rust, whereas this repository pins stable Rust 1.100.0. Its serial and AVX2 backends are unaffected. A narrowly documented audit exception remains until upstream `c2pa` can use a patched release. Any nightly or native AVX-512 build must be reviewed again. This exception does not establish that the experimental image defense works.
+
 2026-11-26: source review, focused tests and a RustSec dependency scan were completed for this development increment. This is not an independent penetration test or a release approval.
 
 ## Remediated findings

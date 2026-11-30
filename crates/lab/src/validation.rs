@@ -5,7 +5,9 @@
 //! Passed, PartiallyEffective, Failed, Inconclusive, NotTested, Unsupported.
 //! Never invents an overall protection percentage and never fabricates results.
 
-use crate::{DurabilityReport, evaluate_durability, transform};
+#[cfg(feature = "clip")]
+use crate::transform;
+use crate::{DurabilityReport, evaluate_durability};
 use anyhow::Result;
 use image::DynamicImage;
 use photo_core::{ExtendedQuality, detailed_quality};
@@ -154,8 +156,8 @@ impl ValidationSuiteReport {
             "- **Perceptual distance proxy:** {:.5} | **Artifact score:** {:.5}\n\n",
             self.quality.perceptual_distance_proxy, self.quality.artifact_score
         ));
-        md.push_str("## Protection & Attack Resistance Results\n\n");
-        md.push_str("| Category | Model | Classification | Original | Protected | Details |\n");
+        md.push_str("## Candidate & Attack Resistance Results\n\n");
+        md.push_str("| Category | Model | Classification | Original | Candidate | Details |\n");
         md.push_str("|---|---|---|---|---|---|\n");
         for t in &self.tests {
             md.push_str(&format!(
@@ -344,7 +346,7 @@ fn run_face_detection_test(
                             "No faces detected in original image.".into()
                         } else {
                             format!(
-                                "Original {} -> Protected {} -> JPEG-85 {}",
+                                "Original {} -> Candidate {} -> JPEG-85 {}",
                                 orig_faces.len(),
                                 prot_faces.len(),
                                 jpeg_prot.len()

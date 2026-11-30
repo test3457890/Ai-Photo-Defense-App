@@ -230,9 +230,7 @@ impl ClipObjective {
             let n = self.norm(&x, &format!("{p}.layer_norm2"))?;
             let hidden =
                 self.linear(&n, &format!("{p}.mlp.fc1"), c.intermediate, c.hidden, true)?;
-            // QuickGELU with primitive operations so gradients remain available.
-            let gate = (((&hidden * (-1.702))?.exp()? + 1.)?.recip())?;
-            let activated = hidden.mul(&gate)?;
+            let activated = quick_gelu(&hidden)?;
             x = x.add(&self.linear(
                 &activated,
                 &format!("{p}.mlp.fc2"),
@@ -277,6 +275,12 @@ impl ClipObjective {
         let dot: f32 = ea.iter().zip(eb.iter()).map(|(x, y)| x * y).sum();
         Ok(dot.clamp(-1.0, 1.0))
     }
+}
+
+fn quick_gelu(hidden: &Tensor) -> candle_core::Result<Tensor> {
+    // Candle's sigmoid keeps the backward pass finite for large negative
+    // activations, where the exp(-x) formulation can overflow.
+    hidden.mul(&candle_nn::ops::sigmoid(&(hidden * 1.702)?)?)
 }
 
 /// Hardened CLIP objective that minimizes cosine similarity to the original image's
@@ -368,6 +372,24 @@ impl Objective for ClipObjective {
 mod tests {
     use super::*;
     use std::collections::HashMap;
+    #[test]
+    fn quick_gelu_extreme_activations_have_finite_gradients() {
+        let x = Var::from_slice(&[-100.0f32, -10.0, 0.0, 10.0, 100.0], 5, &Device::Cpu).unwrap();
+        let output = quick_gelu(x.as_tensor()).unwrap().to_vec1::<f32>().unwrap();
+        for (input, actual) in [-100.0f32, -10.0, 0.0, 10.0, 100.0].into_iter().zip(output) {
+            let reference = input / (1.0 + (-1.702 * input as f64).exp()) as f32;
+            assert!((actual - reference).abs() < 1e-5);
+        }
+        let loss = quick_gelu(x.as_tensor()).unwrap().sum_all().unwrap();
+        let gradient = loss.backward().unwrap().remove(&x).unwrap();
+        assert!(
+            gradient
+                .to_vec1::<f32>()
+                .unwrap()
+                .iter()
+                .all(|v| v.is_finite())
+        );
+    }
     fn tiny() -> ClipObjective {
         let c = Config {
             side: 4,
