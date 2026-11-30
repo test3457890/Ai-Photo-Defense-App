@@ -1,5 +1,7 @@
 # AI Photo Defense: core mission recovery
 
+**Historical baseline:** this document records the first research milestone. Its one-photo and no-editor-test statements are superseded by [the Phase 2 pilot](PHASE2_PILOT.md). Use [the shared agent handoff](AGENT_COORDINATION.md) for current work and coordination.
+
 Status: research branch `research/ai-defense-engine`, 2026-11-28. This is an implementation and validation record, not a claim that AI manipulation is prevented.
 
 ## Finding and current result
