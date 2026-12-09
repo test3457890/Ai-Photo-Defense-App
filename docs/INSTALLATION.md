@@ -27,6 +27,19 @@ cargo build --locked -p photo-cli --features experimental-clip
 
 Read [the experimental model guide](EXPERIMENTAL_CLIP.md) before using it. No model is bundled. Do not download untrusted executable model formats or treat a matching user-provided checksum as proof of publisher identity.
 
+## Update a Windows source checkout
+
+Close the desktop application before updating a Windows Git checkout. After applying the update, run `launch-ai-photo-defense.bat -Rebuild` to rebuild the desktop and CLI with the existing locked Cargo setup. The app itself stays offline and unsigned CI packages are handled separately.
+
+Run these from the project folder. The first command checks the official GitHub repository. The second applies a fast-forward to a clean `main` checkout.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts/update-source.ps1
+powershell -NoProfile -ExecutionPolicy RemoteSigned -File scripts/update-source.ps1 -Apply
+```
+
+Keep a normal Git clone for source updates. If you use a downloaded ZIP, get a fresh source copy and move your own settings and data using this project's backup instructions.
+
 ## Unsigned CI installer artifacts
 
 `.github/workflows/release.yml` (triggered by `v*` tags or manual `workflow_dispatch`, without publishing GitHub Releases) builds unsigned preview installer artifacts with `SHA256SUMS.txt`, `LICENSE`, `THIRD_PARTY.md`, `PRIVACY.md`, and a CycloneDX SBOM (`scripts/sbom.py`):
