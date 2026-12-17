@@ -357,7 +357,7 @@ pub struct MediaEntry {
     pub video_track_warnings: Vec<String>,
 }
 
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub struct ValidationPreview {
     pub orig: image::Handle,
     pub cand: image::Handle,
@@ -4609,8 +4609,8 @@ fn track_video_media(
 }
 
 pub fn amplified_diff_rgba(
-    orig: &photo_core::RgbaImage,
-    cand: &photo_core::RgbaImage,
+    orig: &photo_core::RgbImage,
+    cand: &photo_core::RgbImage,
     gain: u16,
 ) -> (Vec<u8>, u32, u32, u8) {
     let w = orig.width().min(cand.width());
@@ -4635,18 +4635,26 @@ pub fn amplified_diff_rgba(
     (out, w, h, max_delta)
 }
 
+fn rgb_to_rgba_bytes(img: &photo_core::RgbImage) -> Vec<u8> {
+    let mut out = Vec::with_capacity((img.width() as usize) * (img.height() as usize) * 4);
+    for px in img.pixels() {
+        out.extend_from_slice(&[px.0[0], px.0[1], px.0[2], 255]);
+    }
+    out
+}
+
 pub fn build_validation_preview(
-    orig: &photo_core::RgbaImage,
-    cand: &photo_core::RgbaImage,
+    orig: &photo_core::RgbImage,
+    cand: &photo_core::RgbImage,
 ) -> ValidationPreview {
-    let thumb = |img: &photo_core::RgbaImage| -> photo_core::RgbaImage {
+    let thumb = |img: &photo_core::RgbImage| -> photo_core::RgbImage {
         if img.width() <= 320 && img.height() <= 320 {
             img.clone()
         } else {
             let tw = img.width().min(320);
             let th = ((u64::from(img.height()) * u64::from(tw)) / u64::from(img.width().max(1)))
                 .max(1) as u32;
-            let mut out = photo_core::RgbaImage::new(tw, th);
+            let mut out = photo_core::RgbImage::new(tw, th);
             for y in 0..th {
                 let sy = ((u64::from(y) * u64::from(img.height())) / u64::from(th)) as u32;
                 for x in 0..tw {
@@ -4662,8 +4670,8 @@ pub fn build_validation_preview(
     let (d10, w, h, max_d) = amplified_diff_rgba(&o, &c, 10);
     let (d20, _, _, _) = amplified_diff_rgba(&o, &c, 20);
     ValidationPreview {
-        orig: image::Handle::from_rgba(o.width(), o.height(), o.into_raw()),
-        cand: image::Handle::from_rgba(c.width(), c.height(), c.into_raw()),
+        orig: image::Handle::from_rgba(o.width(), o.height(), rgb_to_rgba_bytes(&o)),
+        cand: image::Handle::from_rgba(c.width(), c.height(), rgb_to_rgba_bytes(&c)),
         diff_10x: image::Handle::from_rgba(w, h, d10),
         diff_20x: image::Handle::from_rgba(w, h, d20),
         max_channel_delta: max_d,
@@ -4676,10 +4684,10 @@ mod validation_preview_tests {
 
     #[test]
     fn amplified_diff_highlights_pixel_delta() {
-        let mut a = photo_core::RgbaImage::new(2, 2);
-        let mut b = photo_core::RgbaImage::new(2, 2);
-        a.put_pixel(0, 0, photo_core::Rgba([100, 100, 100, 255]));
-        b.put_pixel(0, 0, photo_core::Rgba([105, 100, 90, 255]));
+        let mut a = photo_core::RgbImage::new(2, 2);
+        let mut b = photo_core::RgbImage::new(2, 2);
+        a.get_pixel_mut(0, 0).0 = [100, 100, 100];
+        b.get_pixel_mut(0, 0).0 = [105, 100, 90];
         let (rgba, w, h, max_d) = amplified_diff_rgba(&a, &b, 10);
         assert_eq!((w, h), (2, 2));
         assert_eq!(max_d, 10);
