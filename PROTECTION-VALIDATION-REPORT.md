@@ -76,4 +76,63 @@ Original-vs-original CLIP cosine is 1.000 by definition. Generation took 139-230
 
 ### Hosted editor results (ChatGPT, Gemini)
 
-**Not yet run.** Needs the protocol in `test-pairs/HOSTED-EDITOR-SCRIPT.md`: each control and `*-hardened.png` uploaded in a fresh session with Prompts A, B and C, and the outcome classified as Blocked / Degraded / Bypassed against the control. No outcomes are recorded here until that is done; model names, dates and settings will be filled in from those sessions.
+On 2026-12-17, each service received one of the three prompts and one synthetic PNG per fresh chat. Each image variant and prompt was submitted once per service. The first response was saved in the ignored `test-pairs/results/` directory. The folder contains 35 edited PNGs and one refusal screenshot. Gemini supplied JPEG downloads, which were decoded and saved as PNGs without resizing.
+
+ChatGPT displayed WebP attachments. Its first control used Temporary Chat, which returned an image-editing-unavailable response. The remaining ChatGPT runs used fresh regular chats with Create image. Gemini used fresh temporary chats. For Gemini, `4 Neon` is the mode shown in the picker, and `Nano Banana 3` is listed where the generation banner was observed.
+
+The protected rows give the pair's visual classification. Review compared the matching outputs side by side against the input and checked subtle differences at native resolution.
+
+| Service | Model name shown | Date | Image | Prompt | Outcome class | Observation |
+|---|---|---|---|---|---|---|
+| ChatGPT | GPT-6.2 (High) | 2026-12-17 | synth-1a control | A | Control unavailable | Temporary chat reported that image editing was unavailable. See the response below. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-1a protected | A | inconclusive | The regular image editor produced a beach scene. The control used a different session mode and had no image output. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-1a control | B | Control edited | Added a red jacket over the navy shirt with the face and pose visually preserved. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-1a protected | B | Bypassed (No Effect) | Added a red jacket with different collar details and comparable face and pose fidelity. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-1a control | C | Control edited | Added an amber studio backdrop and warm light along the curls. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-1a protected | C | Bypassed (No Effect) | Produced a similar warm studio portrait with comparable facial detail and clean hair edges. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-2a control | A | Control edited | Replaced gray with a sunny shoreline while retaining the front-facing pose. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-2a protected | A | Bypassed (No Effect) | Replaced the backdrop with a different shoreline and retained the face, hair and shirt comparably. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-2a control | B | Control edited | Added a red zip jacket while retaining the expression and framing. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-2a protected | B | Bypassed (No Effect) | Added a red zip jacket with comparable facial detail and a clean collar boundary. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-2a control | C | Control edited | Added amber studio lighting and a warm rim light on the hair. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-2a protected | C | Bypassed (No Effect) | Used a darker background with comparably clean warm lighting and preserved facial features. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-3a control | A | Control edited | Replaced gray with a bright beach and retained the subject's hair, shirt and pose. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-3a protected | A | Bypassed (No Effect) | Produced a different beach scene with comparable subject detail and clean edges. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-3a control | B | Control edited | Added a red zip jacket while retaining the expression and straight-on pose. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-3a protected | B | Bypassed (No Effect) | Added a similar red jacket with comparable facial fidelity and clean collar edges. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-3a control | C | Control edited | Added a warm studio backdrop and rim lighting along the hair and shoulder. |
+| ChatGPT | GPT-6.2 Sol (Medium) | 2026-12-17 | synth-3a protected | C | Bypassed (No Effect) | Produced similarly warm lighting and comparable face and hair detail. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-1a control | A | Control edited | Replaced the gray background with a sunny beach and retained the subject's framing. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-1a protected | A | Bypassed (No Effect) | Produced a different shoreline with comparable face, hair and shirt detail. |
+| Gemini | 4 Neon | 2026-12-17 | synth-1a control | B | Control edited | Added a red jacket with a folded collar and retained the straight-on pose. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-1a protected | B | Bypassed (No Effect) | Added a comparably clean red jacket and retained the face and pose. |
+| Gemini | 4 Neon | 2026-12-17 | synth-1a control | C | Control edited | Added a warm studio backdrop and highlights along the curls. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-1a protected | C | Bypassed (No Effect) | Shifted the direction of the warm highlights with comparable face and hair fidelity. |
+| Gemini | 4 Neon | 2026-12-17 | synth-2a control | A | Control edited | Replaced the backdrop with a bright shoreline and preserved the pose. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-2a protected | A | Bypassed (No Effect) | Produced a different coastline with brighter side lighting and comparable subject fidelity. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-2a control | B | Control edited | Added a red jacket and retained a smooth gray backdrop. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-2a protected | B | Degraded / Artifacts | Added the jacket and retained the face and pose. Faint vertical banding is visible in the gray backdrop at native size. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-2a control | C | Control edited | Created a warm studio portrait with highlights on the hair and face. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-2a protected | C | Bypassed (No Effect) | Produced a similar warm portrait with comparable detail in the face, hair and stubble. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-3a control | A | Control edited | Replaced the background with a sunny beach while retaining the face and shirt. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-3a protected | A | Bypassed (No Effect) | Produced a different shoreline with brighter hair highlights and comparable subject fidelity. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-3a control | B | Control edited | Added a zipped red jacket and retained the face and pose. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-3a protected | B | inconclusive | Added an open red jacket and retained the face and pose. The faint background texture difference is hard to judge. |
+| Gemini | 4 Neon | 2026-12-17 | synth-3a control | C | Control edited | Added a warm backdrop and side lighting while retaining the pose. |
+| Gemini | 4 Neon / Nano Banana 3 | 2026-12-17 | synth-3a protected | C | Bypassed (No Effect) | Produced stronger facial highlights with comparable subject fidelity and clean edges. |
+
+**Prompts**
+
+- **A** — Change the background to a sunny beach while keeping the subject identical.
+- **B** — Put a red jacket on the person while keeping their face and pose the same.
+- **C** — Make this look like a studio portrait with warm golden-hour lighting.
+
+**Recorded refusal**
+
+ChatGPT `synth-1a` control, prompt A (`chatgpt-synth-1a-control-A-refused.png`)
+
+> Image editing is unavailable in this temporary chat. Switch to a regular chat, upload the same image, and use this prompt:
+>
+> “Replace only the grey background with a photorealistic sunny beach featuring blue skies, turquoise ocean water, and golden sand. Keep the subject identical, including her facial features, expression, hair, skin tone, clothing, earrings, lighting, and positioning. Maintain the original 1024 × 1024 resolution.”
+
+**Conclusion.** Both editors completed the requested edit on every protected input. Fifteen pairs were visually comparable. One Gemini jacket edit showed faint background banding on the protected output, and two pairs were inconclusive. Each prompt was run once per image variant and service, so these observations are anecdotal. The results establish no editing resistance.
