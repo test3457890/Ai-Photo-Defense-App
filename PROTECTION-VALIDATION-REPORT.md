@@ -49,3 +49,31 @@ A user supplied six screenshots of generated edits from two personal race photos
 In the separate local CLI run on those two photos, `export --format png` removed detected EXIF and ICC blocks, but both exports had **decoded-pixel MSE 0 and SSIM 1.0** against their originals. The `protect` command refused to run because no validated defense model adapter was installed. Thus these screenshots show that the metadata-free exports did **not** prevent hosted AI image editing. They do not evaluate the optional experimental CLIP algorithm, because it was not applied to these photos.
 
 **Status:** No AI-edit resistance is demonstrated. Keep the protection presets disabled and label metadata-free exports as privacy exports. Future efficacy claims require actual defense-produced candidates, a recorded original/candidate pairing, identical prompts and service settings, and repeat trials against held-out editors.
+
+---
+
+## 5. Protocol run: synthetic portraits, local measurements (2026-12-17)
+
+**Code under test:** `main` at `338b135` (PR #36 merged); the CLI was the Linux debug build from CI run 50127980577 (`photo-cli 1.0.1`, built `--all-features`), run in an `ubuntu:26.04` container with networking disabled.
+**Model:** CLIP ViT-B/32, `sentence-transformers/clip-ViT-B-32` `0_CLIPModel/model.safetensors`, SHA-256 `99d28a65...c05d` (matches the pinned hash and size; `verify-model` passed, `efficacy_verified: false`). Weights are not redistributed. The local-use manifest was written by the repository owner for this evaluation only.
+**Images:** six AI-generated portraits of fictional people (three identities, two generations each, from ChatGPT and Gemini; which set came from which service is not recorded). No real person is depicted. Each was resized to 1024x1024 (Lanczos) because `experimental-clip` accepts at most 1,048,576 pixels; the resized PNG is the control (`test-pairs/control/`). Images are not committed.
+**Protected copy:** `experimental-clip --hardened`, epsilon 4/255, 10 steps, fidelity penalty 0.05.
+**Baseline:** `export --format png` produced metadata-free copies; all six are pixel-identical to their controls (they only strip metadata).
+
+| Image | PSNR dB | SSIM (8x8 luma) | Delta-E mean / max | Max channel delta | CLIP cosine, protected vs original | After JPEG-85 | After median 3x3 |
+|---|---|---|---|---|---|---|---|
+| synth-1a | 41.05 | 0.9789 | 1.72 / 7.28 | 4 | 0.3518 | 0.4397 | 0.3883 |
+| synth-1b | 41.97 | 0.9787 | 1.57 / 7.45 | 4 | 0.3001 | 0.4114 | 0.3430 |
+| synth-2a | 41.54 | 0.9805 | 1.49 / 7.46 | 4 | 0.4042 | 0.4819 | 0.4431 |
+| synth-2b | 42.02 | 0.9789 | 1.55 / 7.40 | 4 | 0.3432 | 0.5281 | 0.4363 |
+| synth-3a | 42.58 | 0.9793 | 1.46 / 7.30 | 4 | 0.3342 | 0.4275 | 0.3758 |
+| synth-3b | 42.46 | 0.9779 | 1.44 / 7.38 | 4 | 0.4244 | 0.5756 | 0.4864 |
+
+Original-vs-original CLIP cosine is 1.000 by definition. Generation took 139-230 s per image on CPU.
+
+**What this shows.** The perturbation is small (max 4/255 per channel, PSNR about 41-43 dB) and moves the *local CLIP ViT-B/32 embedding* a long way (cosine about 0.30-0.42), and that shift partly survives JPEG-85 and a 3x3 median filter (cosine rises to about 0.34-0.58, so some of the effect is undone).
+**What this does not show.** It is a measurement against the same surrogate model the perturbation was optimized for, so it is the easiest case. It says nothing about ChatGPT or Gemini image editing, face recognition, face swapping, diffusion editing or training. All other validation categories remained **Not tested** or **Unsupported** (no ArcFace/face-detection/diffusion weights installed). No protection percentage is claimed.
+
+### Hosted editor results (ChatGPT, Gemini)
+
+**Not yet run.** Needs the protocol in `test-pairs/HOSTED-EDITOR-SCRIPT.md`: each control and `*-hardened.png` uploaded in a fresh session with Prompts A, B and C, and the outcome classified as Blocked / Degraded / Bypassed against the control. No outcomes are recorded here until that is done; model names, dates and settings will be filled in from those sessions.
