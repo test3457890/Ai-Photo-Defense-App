@@ -4679,6 +4679,18 @@ pub fn build_validation_preview(
     }
 }
 
+fn open_releases_in_browser() {
+    let url = "https://github.com/test3457890/Ai-Photo-Defense-App/releases";
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("cmd")
+        .args(["/c", "start", "", url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(target_os = "linux")]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
 #[cfg(test)]
 mod validation_preview_tests {
     use super::amplified_diff_rgba;
@@ -4694,16 +4706,4 @@ mod validation_preview_tests {
         assert_eq!(max_d, 10);
         assert_eq!(&rgba[0..4], &[50, 0, 100, 255]);
     }
-}
-
-fn open_releases_in_browser() {
-    let url = "https://github.com/test3457890/Ai-Photo-Defense-App/releases";
-    #[cfg(target_os = "windows")]
-    let _ = std::process::Command::new("cmd")
-        .args(["/c", "start", "", url])
-        .spawn();
-    #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(url).spawn();
-    #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
 }
