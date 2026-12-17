@@ -352,7 +352,18 @@ pub struct MediaEntry {
     pub video_from: String,
     pub video_to: String,
     pub video_blur: bool,
+    pub video_override_frame: String,
+    pub video_override_rect: String,
     pub video_track_warnings: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct ValidationPreview {
+    pub orig: image::Handle,
+    pub cand: image::Handle,
+    pub diff_10x: image::Handle,
+    pub diff_20x: image::Handle,
+    pub max_channel_delta: u8,
 }
 impl MediaEntry {
     pub fn kind(&self) -> photo_media::MediaKind {
@@ -507,7 +518,18 @@ pub enum Message {
     Lab,
     LabDone(Result<photo_lab::Report, String>),
     RunValidation(photo_lab::validation::ValidationMode),
-    ValidationDone(Result<Box<photo_lab::validation::ValidationSuiteReport>, String>),
+    ValidationDone(
+        Result<
+            (
+                Box<photo_lab::validation::ValidationSuiteReport>,
+                ValidationPreview,
+            ),
+            String,
+        >,
+    ),
+    ToggleValidationDiffGain,
+    VideoOverrideFrame(String),
+    VideoOverrideRect(String),
     ExportValidationReport(bool),
     ValidationReportSaved(Result<PathBuf, String>),
     Forensics,
@@ -645,6 +667,8 @@ pub struct App {
     pub report_preview: Option<String>,
     pub lab: Option<photo_lab::Report>,
     pub validation_report: Option<Box<photo_lab::validation::ValidationSuiteReport>>,
+    pub validation_preview: Option<ValidationPreview>,
+    pub validation_diff_gain_20x: bool,
     pub forensics: Option<Box<photo_privacy::forensics::ForensicReport>>,
     pub perf: Perf,
     pub sys: Option<sysinfo::System>,
@@ -1387,6 +1411,8 @@ impl App {
             report_preview: None,
             lab: None,
             validation_report: None,
+            validation_preview: None,
+            validation_diff_gain_20x: false,
             forensics: None,
             perf: Perf {
                 cores: std::thread::available_parallelism()
@@ -1834,6 +1860,8 @@ impl App {
                             video_from: "0.0".into(),
                             video_to: "1.0".into(),
                             video_blur: false,
+                            video_override_frame: String::new(),
+                            video_override_rect: String::new(),
                             video_track_warnings: vec![],
                         });
                         Task::perform(
@@ -2966,15 +2994,31 @@ impl App {
                                 original_bytes: Some(a.bytes.len() as u64),
                                 candidate_bytes: Some(b.bytes.len() as u64),
                             };
-                            photo_lab::validation::run_validation(&a.pixels, &b.pixels, &cfg)
-                                .map(Box::new)
-                                .map_err(|e| e.to_string())
+                            let rep =
+                                photo_lab::validation::run_validation(&a.pixels, &b.pixels, &cfg)
+                                    .map(Box::new)
+                                    .map_err(|e| e.to_string())?;
+                            let preview = build_validation_preview(&a.pixels, &b.pixels);
+                            Ok((rep, preview))
                         })
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()))
                     },
                     Message::ValidationDone,
                 );
+            }
+            Message::ToggleValidationDiffGain => {
+                self.validation_diff_gain_20x = !self.validation_diff_gain_20x;
+            }
+            Message::VideoOverrideFrame(s) => {
+                if let Some(m) = self.selected_media.and_then(|i| self.media.get_mut(i)) {
+                    m.video_override_frame = s;
+                }
+            }
+            Message::VideoOverrideRect(s) => {
+                if let Some(m) = self.selected_media.and_then(|i| self.media.get_mut(i)) {
+                    m.video_override_rect = s;
+                }
             }
             Message::BatchValidationDone(rows) => {
                 self.busy = None;
@@ -3138,13 +3182,23 @@ impl App {
                 let rect_str = m.video_rect.clone();
                 let time_s = m.video_time_s;
                 let blur = m.video_blur;
+                let override_frame = m.video_override_frame.clone();
+                let override_rect = m.video_override_rect.clone();
                 m.status = "Tracking & redacting video...".into();
                 m.video_track_warnings.clear();
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            track_video_media(&path, &dir, &rect_str, time_s, blur)
-                                .map_err(|e| format!("{e:#}"))
+                            track_video_media(
+                                &path,
+                                &dir,
+                                &rect_str,
+                                time_s,
+                                blur,
+                                &override_frame,
+                                &override_rect,
+                            )
+                            .map_err(|e| format!("{e:#}"))
                         })
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()))
@@ -3176,9 +3230,10 @@ impl App {
             Message::ValidationDone(r) => {
                 self.busy = None;
                 match r {
-                    Ok(rep) => {
+                    Ok((rep, preview)) => {
                         self.note(format!("Validation complete: {}", rep.mode.label()));
                         self.validation_report = Some(rep);
+                        self.validation_preview = Some(preview);
                     }
                     Err(e) => {
                         photo_log::error(
@@ -4484,6 +4539,8 @@ fn track_video_media(
     rect_str: &str,
     time_s: f64,
     blur: bool,
+    override_frame_str: &str,
+    override_rect_str: &str,
 ) -> anyhow::Result<(PathBuf, String, Vec<String>)> {
     let parts: Vec<u32> = rect_str
         .split(',')
@@ -4498,7 +4555,29 @@ fn track_video_media(
         width: parts[2],
         height: parts[3],
     };
-    let (tracked, rects) = photo_media::video_track::track_object_in_mp4(path, &[kf], blur)?;
+    let (mut tracked, mut rects) =
+        photo_media::video_track::track_object_in_mp4(path, &[kf], blur)?;
+    if !override_frame_str.trim().is_empty() && !override_rect_str.trim().is_empty() {
+        let frame_idx: usize = override_frame_str
+            .trim()
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Override frame must be a non-negative integer"))?;
+        let oparts: Vec<u32> = override_rect_str
+            .split(',')
+            .map(|s| s.trim().parse::<u32>())
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| anyhow::anyhow!("Override rect must be x,y,w,h"))?;
+        anyhow::ensure!(oparts.len() == 4, "Override rect must be x,y,w,h");
+        rects = photo_media::video_track::apply_manual_box_override(
+            &mut tracked,
+            frame_idx,
+            oparts[0],
+            oparts[1],
+            oparts[2],
+            oparts[3],
+            blur,
+        );
+    }
     let summary = photo_media::video_track::summarize_track(&tracked);
     let stem = photo_core::safe_stem(path)?;
     let mut out = out_dir.join(format!("{stem}-tracked.mp4"));
@@ -4523,8 +4602,89 @@ fn track_video_media(
     _rect_str: &str,
     _time_s: f64,
     _blur: bool,
+    _override_frame_str: &str,
+    _override_rect_str: &str,
 ) -> anyhow::Result<(PathBuf, String, Vec<String>)> {
     anyhow::bail!("Built without the `video` feature.")
+}
+
+pub fn amplified_diff_rgba(
+    orig: &photo_core::RgbaImage,
+    cand: &photo_core::RgbaImage,
+    gain: u16,
+) -> (Vec<u8>, u32, u32, u8) {
+    let w = orig.width().min(cand.width());
+    let h = orig.height().min(cand.height());
+    let mut out = vec![0u8; (w as usize) * (h as usize) * 4];
+    let mut max_delta = 0u8;
+    for y in 0..h {
+        for x in 0..w {
+            let a = orig.get_pixel(x, y).0;
+            let b = cand.get_pixel(x, y).0;
+            let idx = ((y * w + x) * 4) as usize;
+            for c in 0..3 {
+                let d = a[c].abs_diff(b[c]);
+                if d > max_delta {
+                    max_delta = d;
+                }
+                out[idx + c] = (u16::from(d).saturating_mul(gain)).min(255) as u8;
+            }
+            out[idx + 3] = 255;
+        }
+    }
+    (out, w, h, max_delta)
+}
+
+pub fn build_validation_preview(
+    orig: &photo_core::RgbaImage,
+    cand: &photo_core::RgbaImage,
+) -> ValidationPreview {
+    let thumb = |img: &photo_core::RgbaImage| -> photo_core::RgbaImage {
+        if img.width() <= 320 && img.height() <= 320 {
+            img.clone()
+        } else {
+            let tw = img.width().min(320);
+            let th = ((u64::from(img.height()) * u64::from(tw)) / u64::from(img.width().max(1)))
+                .max(1) as u32;
+            let mut out = photo_core::RgbaImage::new(tw, th);
+            for y in 0..th {
+                let sy = ((u64::from(y) * u64::from(img.height())) / u64::from(th)) as u32;
+                for x in 0..tw {
+                    let sx = ((u64::from(x) * u64::from(img.width())) / u64::from(tw)) as u32;
+                    out.put_pixel(x, y, *img.get_pixel(sx, sy));
+                }
+            }
+            out
+        }
+    };
+    let o = thumb(orig);
+    let c = thumb(cand);
+    let (d10, w, h, max_d) = amplified_diff_rgba(&o, &c, 10);
+    let (d20, _, _, _) = amplified_diff_rgba(&o, &c, 20);
+    ValidationPreview {
+        orig: image::Handle::from_rgba(o.width(), o.height(), o.into_raw()),
+        cand: image::Handle::from_rgba(c.width(), c.height(), c.into_raw()),
+        diff_10x: image::Handle::from_rgba(w, h, d10),
+        diff_20x: image::Handle::from_rgba(w, h, d20),
+        max_channel_delta: max_d,
+    }
+}
+
+#[cfg(test)]
+mod validation_preview_tests {
+    use super::amplified_diff_rgba;
+
+    #[test]
+    fn amplified_diff_highlights_pixel_delta() {
+        let mut a = photo_core::RgbaImage::new(2, 2);
+        let mut b = photo_core::RgbaImage::new(2, 2);
+        a.put_pixel(0, 0, photo_core::Rgba([100, 100, 100, 255]));
+        b.put_pixel(0, 0, photo_core::Rgba([105, 100, 90, 255]));
+        let (rgba, w, h, max_d) = amplified_diff_rgba(&a, &b, 10);
+        assert_eq!((w, h), (2, 2));
+        assert_eq!(max_d, 10);
+        assert_eq!(&rgba[0..4], &[50, 0, 100, 255]);
+    }
 }
 
 fn open_releases_in_browser() {
