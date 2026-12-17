@@ -332,9 +332,9 @@ impl ClipCosineObjective {
         if eot_jitter {
             for (x_off, y_off, scale) in [
                 (0.0f32, 0.0f32, 1.0f32),
-                (0.06, 0.06, 0.88),
-                (0.0, 0.0, 0.90),
-                (0.10, 0.10, 0.90),
+                (0.03, 0.03, 0.94),
+                (0.0, 0.0, 0.95),
+                (0.05, 0.05, 0.95),
             ] {
                 eot_grids.push(ClipObjective::build_bilinear_grid(
                     clip.width,
@@ -377,32 +377,34 @@ impl Objective for ClipCosineObjective {
         );
         let x = Var::from_slice(input, input.len(), &Device::Cpu)?;
         let mut x_in = x.as_tensor().clone();
-        let (indices, coefficients) = if self.eot_jitter && !self.eot_grids.is_empty() {
-            // Deterministic per-step spatial crop + gain/bias EoT proxy
-            let s = self
-                .step_counter
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let scale = 0.96 + ((s % 5) as f32) * 0.02; // [0.96, 1.04]
-            let bias = (((s * 7) % 5) as f32 - 2.0) * 0.005;
-            x_in = ((x_in * (scale as f64))? + (bias as f64))?;
-            let g = &self.eot_grids[(s as usize) % self.eot_grids.len()];
-            (&g.0, &g.1)
-        } else {
-            (&self.clip.indices, &self.clip.coefficients)
-        };
+        let (indices, coefficients, use_patch_loss) =
+            if self.eot_jitter && !self.eot_grids.is_empty() {
+                // Deterministic per-step spatial crop + gain/bias EoT proxy
+                let s = self
+                    .step_counter
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let scale = 0.96 + ((s % 5) as f32) * 0.02; // [0.96, 1.04]
+                let bias = (((s * 7) % 5) as f32 - 2.0) * 0.005;
+                x_in = ((x_in * (scale as f64))? + (bias as f64))?;
+                let grid_idx = (s as usize) % self.eot_grids.len();
+                let g = &self.eot_grids[grid_idx];
+                (&g.0, &g.1, grid_idx == 0)
+            } else {
+                (&self.clip.indices, &self.clip.coefficients, false)
+            };
         let (feat, patches) = self.clip.features_with_grid(&x_in, indices, coefficients)?;
         let norm = (feat.sqr()?.sum_all()? + 1e-8)?.sqrt()?;
         let norm_feat = feat.broadcast_div(&norm)?;
         let cos_sim = norm_feat.mul(&self.target_norm_emb)?.sum_all()?;
-        // Optimizer maximizes loss; combine global CLS + local spatial patch divergence under EoT.
-        let loss = if self.eot_jitter {
+        // Optimizer maximizes loss; combine global CLS + spatially aligned patch divergence.
+        let loss = if use_patch_loss {
             let p_norm = (patches.sqr()?.sum_keepdim(D::Minus1)? + 1e-8)?.sqrt()?;
             let norm_patches = patches.broadcast_div(&p_norm)?;
             let patch_cos = norm_patches
                 .mul(&self.target_norm_patches)?
                 .sum(D::Minus1)?
                 .mean_all()?;
-            let combined_cos = ((cos_sim * 0.65)? + (patch_cos * 0.35)?)?;
+            let combined_cos = ((cos_sim * 0.70)? + (patch_cos * 0.30)?)?;
             (combined_cos.neg()? + 1.0)?
         } else {
             (cos_sim.neg()? + 1.0)?
