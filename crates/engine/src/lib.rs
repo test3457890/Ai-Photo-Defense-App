@@ -614,3 +614,5 @@ mod tests {
 
 #[cfg(feature = "clip")]
 pub mod clip;
+#[cfg(feature = "clip")]
+pub mod vae;

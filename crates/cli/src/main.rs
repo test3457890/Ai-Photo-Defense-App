@@ -47,6 +47,12 @@ enum Command {
         /// Use hardened MI-FGSM + TI-FGSM + EoT cosine divergence + mid-frequency DCT projection.
         #[arg(long)]
         hardened: bool,
+        /// Optional checksum-verified SD 1.5 / SDXL VAE encoder safetensors weights.
+        #[arg(long, requires = "vae_manifest")]
+        vae_model: Option<PathBuf>,
+        /// Manifest JSON for --vae-model.
+        #[arg(long, requires = "vae_model")]
+        vae_manifest: Option<PathBuf>,
     },
     /// Re-encode pixels without source EXIF/GPS/XMP/ICC. Never overwrites files.
     Export {
@@ -610,7 +616,19 @@ fn run_cli() -> Result<()> {
             epsilon,
             steps,
             hardened,
-        } => experimental_clip(&input, &model, &manifest, &output, epsilon, steps, hardened)?,
+            vae_model,
+            vae_manifest,
+        } => experimental_clip(
+            &input,
+            &model,
+            &manifest,
+            &output,
+            epsilon,
+            steps,
+            hardened,
+            vae_model.as_deref(),
+            vae_manifest.as_deref(),
+        )?,
         Command::Scan {
             input,
             profile,
@@ -1127,6 +1145,34 @@ fn export_one(input: &Path, dir: &Path, format: ExportFormat, q: u8) -> Result<P
 }
 
 #[cfg(feature = "experimental-clip")]
+fn load_verified_model_bytes(
+    model: &Path,
+    manifest: &Path,
+) -> Result<(Vec<u8>, photo_models::VerifiedModel)> {
+    use std::io::Read;
+    let mut manifest_bytes = Vec::new();
+    std::fs::File::open(manifest)?
+        .take(64 * 1024 + 1)
+        .read_to_end(&mut manifest_bytes)?;
+    ensure!(manifest_bytes.len() <= 64 * 1024, "Manifest too large");
+    let m: photo_models::Manifest = serde_json::from_slice(&manifest_bytes)?;
+    let verified = photo_models::verify(model, &m)?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(model)?
+        .take(m.size_bytes + 1)
+        .read_to_end(&mut bytes)?;
+    ensure!(
+        bytes.len() as u64 == m.size_bytes
+            && photo_core::fingerprint(&bytes)
+                .sha256
+                .eq_ignore_ascii_case(&m.sha256),
+        "Model changed after verification"
+    );
+    Ok((bytes, verified))
+}
+
+#[cfg(feature = "experimental-clip")]
+#[allow(clippy::too_many_arguments)]
 fn experimental_clip(
     input: &Path,
     model: &Path,
@@ -1135,9 +1181,10 @@ fn experimental_clip(
     epsilon: u8,
     steps: u32,
     hardened: bool,
+    vae_model: Option<&Path>,
+    vae_manifest: Option<&Path>,
 ) -> Result<()> {
     use photo_engine::{HardenedSettings, Objective, Settings, WeightedObjective};
-    use std::io::Read;
     use std::sync::atomic::AtomicBool;
     let settings = Settings {
         epsilon: f32::from(epsilon) / 255.,
@@ -1160,24 +1207,7 @@ fn experimental_clip(
         photo.pixels.to_rgba8().pixels().all(|p| p[3] == 255),
         "Experimental CLIP currently requires an opaque image"
     );
-    let mut manifest_bytes = Vec::new();
-    std::fs::File::open(manifest)?
-        .take(64 * 1024 + 1)
-        .read_to_end(&mut manifest_bytes)?;
-    ensure!(manifest_bytes.len() <= 64 * 1024, "Manifest too large");
-    let m: photo_models::Manifest = serde_json::from_slice(&manifest_bytes)?;
-    let verified = photo_models::verify(model, &m)?;
-    let mut bytes = Vec::new();
-    std::fs::File::open(model)?
-        .take(m.size_bytes + 1)
-        .read_to_end(&mut bytes)?;
-    ensure!(
-        bytes.len() as u64 == m.size_bytes
-            && photo_core::fingerprint(&bytes)
-                .sha256
-                .eq_ignore_ascii_case(&m.sha256),
-        "Model changed after verification"
-    );
+    let (bytes, verified) = load_verified_model_bytes(model, manifest)?;
     let objective = photo_engine::clip::ClipObjective::from_bytes(
         bytes,
         photo.pixels.width() as usize,
@@ -1203,28 +1233,60 @@ fn experimental_clip(
             base: settings,
             ..HardenedSettings::default()
         };
+        let vae_obj = match (vae_model, vae_manifest) {
+            (Some(vm), Some(vman)) => {
+                let (vbytes, _) = load_verified_model_bytes(vm, vman)?;
+                Some(photo_engine::vae::VaeEncoderObjective::from_bytes(
+                    vbytes, &original, w, h,
+                )?)
+            }
+            _ => None,
+        };
+        let mut objectives = Vec::new();
+        if let Some(ref vae) = vae_obj {
+            objectives.push(WeightedObjective {
+                objective: &cos_obj,
+                weight: 0.45,
+            });
+            objectives.push(WeightedObjective {
+                objective: vae,
+                weight: 0.35,
+            });
+            objectives.push(WeightedObjective {
+                objective: &latent_obj,
+                weight: 0.10,
+            });
+            objectives.push(WeightedObjective {
+                objective: &freq_obj,
+                weight: 0.10,
+            });
+        } else {
+            objectives.push(WeightedObjective {
+                objective: &cos_obj,
+                weight: 0.70,
+            });
+            objectives.push(WeightedObjective {
+                objective: &latent_obj,
+                weight: 0.15,
+            });
+            objectives.push(WeightedObjective {
+                objective: &freq_obj,
+                weight: 0.15,
+            });
+        }
         let res = photo_engine::optimize_hardened(
             &original,
             w,
             h,
-            &[
-                WeightedObjective {
-                    objective: &cos_obj,
-                    weight: 0.70,
-                },
-                WeightedObjective {
-                    objective: &latent_obj,
-                    weight: 0.15,
-                },
-                WeightedObjective {
-                    objective: &freq_obj,
-                    weight: 0.15,
-                },
-            ],
+            &objectives,
             h_settings,
             None,
             &AtomicBool::new(false),
         )?;
+        if let Some(ref vae) = vae_obj {
+            let vae_cos = vae.latent_cosine_similarity(&original, &res.pixels)?;
+            eprintln!("Hardened VAE latent cosine similarity after optimization: {vae_cos:.4}");
+        }
         let cos_after = cos_obj.clip().cosine_similarity(&original, &res.pixels)?;
         eprintln!("Hardened CLIP cosine similarity after optimization: {cos_after:.4}");
         let name = cos_obj.name().to_string();
