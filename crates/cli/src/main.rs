@@ -1195,6 +1195,9 @@ fn experimental_clip(
         let w = photo.pixels.width() as usize;
         let h = photo.pixels.height() as usize;
         let cos_obj = photo_engine::clip::ClipCosineObjective::new(objective, &original, true)?;
+        let latent_obj = photo_engine::latent_proxy::MultiScaleLatentProxyObjective::new(
+            &original, w, h,
+        )?;
         let freq_obj =
             photo_engine::frequency::FrequencyBandObjective::new(original.clone(), w, h)?;
         let h_settings = HardenedSettings {
@@ -1208,7 +1211,11 @@ fn experimental_clip(
             &[
                 WeightedObjective {
                     objective: &cos_obj,
-                    weight: 0.85,
+                    weight: 0.70,
+                },
+                WeightedObjective {
+                    objective: &latent_obj,
+                    weight: 0.15,
                 },
                 WeightedObjective {
                     objective: &freq_obj,

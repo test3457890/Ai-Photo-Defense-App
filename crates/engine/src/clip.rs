@@ -43,22 +43,25 @@ impl ClipObjective {
         let vb = VarBuilder::from_buffered_safetensors(bytes, DType::F32, &Device::Cpu)?;
         Self::new(vb, Config::BASE, width, height)
     }
-    fn new(vb: VarBuilder<'static>, config: Config, width: usize, height: usize) -> Result<Self> {
-        ensure!(
-            width > 0
-                && height > 0
-                && width <= 4096
-                && height <= 4096
-                && width * height <= 1_048_576,
-            "Experimental CLIP input limit: 1 megapixel, 4096 per side"
-        );
+    fn build_bilinear_grid(
+        width: usize,
+        height: usize,
+        side: usize,
+        x_off: f32,
+        y_off: f32,
+        crop_scale: f32,
+    ) -> Result<([Tensor; 4], [Tensor; 4])> {
         let mut indices: [Vec<u32>; 4] = std::array::from_fn(|_| Vec::new());
         let mut coefficients: [Vec<f32>; 4] = std::array::from_fn(|_| Vec::new());
-        for y in 0..config.side {
-            for x in 0..config.side {
-                let fx = ((x as f32 + 0.5) * width as f32 / config.side as f32 - 0.5)
+        let crop_w = width as f32 * crop_scale;
+        let crop_h = height as f32 * crop_scale;
+        let start_x = width as f32 * x_off;
+        let start_y = height as f32 * y_off;
+        for y in 0..side {
+            for x in 0..side {
+                let fx = (start_x + (x as f32 + 0.5) * crop_w / side as f32 - 0.5)
                     .clamp(0., (width - 1) as f32);
-                let fy = ((y as f32 + 0.5) * height as f32 / config.side as f32 - 0.5)
+                let fy = (start_y + (y as f32 + 0.5) * crop_h / side as f32 - 0.5)
                     .clamp(0., (height - 1) as f32);
                 let x0 = fx.floor() as usize;
                 let y0 = fy.floor() as usize;
@@ -83,17 +86,30 @@ impl ClipObjective {
             }
         }
         let indices = indices
-            .map(|x| Tensor::from_vec(x, config.side * config.side * 3, &Device::Cpu))
+            .map(|x| Tensor::from_vec(x, side * side * 3, &Device::Cpu))
             .into_iter()
             .collect::<candle_core::Result<Vec<_>>>()?
             .try_into()
             .unwrap();
         let coefficients = coefficients
-            .map(|x| Tensor::from_vec(x, config.side * config.side * 3, &Device::Cpu))
+            .map(|x| Tensor::from_vec(x, side * side * 3, &Device::Cpu))
             .into_iter()
             .collect::<candle_core::Result<Vec<_>>>()?
             .try_into()
             .unwrap();
+        Ok((indices, coefficients))
+    }
+    fn new(vb: VarBuilder<'static>, config: Config, width: usize, height: usize) -> Result<Self> {
+        ensure!(
+            width > 0
+                && height > 0
+                && width <= 4096
+                && height <= 4096
+                && width * height <= 1_048_576,
+            "Experimental CLIP input limit: 1 megapixel, 4096 per side"
+        );
+        let (indices, coefficients) =
+            Self::build_bilinear_grid(width, height, config.side, 0.0, 0.0, 1.0)?;
         Ok(Self {
             vb,
             config,
@@ -136,18 +152,21 @@ impl ClipObjective {
         }
     }
     fn features(&self, input: &Tensor) -> candle_core::Result<Tensor> {
+        let (cls, _) = self.features_with_grid(input, &self.indices, &self.coefficients)?;
+        Ok(cls)
+    }
+    fn features_with_grid(
+        &self,
+        input: &Tensor,
+        indices: &[Tensor; 4],
+        coefficients: &[Tensor; 4],
+    ) -> candle_core::Result<(Tensor, Tensor)> {
         let c = self.config;
         let g = c.side / c.patch;
         let tokens = g * g + 1;
-        let mut sampled = input
-            .index_select(&self.indices[0], 0)?
-            .mul(&self.coefficients[0])?;
+        let mut sampled = input.index_select(&indices[0], 0)?.mul(&coefficients[0])?;
         for i in 1..4 {
-            sampled = sampled.add(
-                &input
-                    .index_select(&self.indices[i], 0)?
-                    .mul(&self.coefficients[i])?,
-            )?;
+            sampled = sampled.add(&input.index_select(&indices[i], 0)?.mul(&coefficients[i])?)?;
         }
         let x = sampled.reshape((c.side, c.side, 3))?;
         let mean = Tensor::new(&[0.48145466f32, 0.4578275, 0.40821073], &Device::Cpu)?;
@@ -242,7 +261,9 @@ impl ClipObjective {
             )?)?;
         }
         let pooled = self.norm(&x.narrow(0, 0, 1)?, "vision_model.post_layernorm")?;
-        self.linear(&pooled, "visual_projection", c.projection, c.hidden, false)
+        let cls_proj = self.linear(&pooled, "visual_projection", c.projection, c.hidden, false)?;
+        let patches = x.narrow(0, 1, g * g)?;
+        Ok((cls_proj, patches))
     }
     pub fn feature_energy(&self, input: &[f32]) -> Result<f32> {
         ensure!(
@@ -285,18 +306,51 @@ impl ClipObjective {
 pub struct ClipCosineObjective {
     clip: ClipObjective,
     target_norm_emb: Tensor,
+    target_norm_patches: Tensor,
+    eot_grids: Vec<([Tensor; 4], [Tensor; 4])>,
     eot_jitter: bool,
     step_counter: std::sync::atomic::AtomicU64,
 }
 
 impl ClipCosineObjective {
     pub fn new(clip: ClipObjective, original: &[f32], eot_jitter: bool) -> Result<Self> {
-        let emb = clip.normalized_embedding(original)?;
-        let len = emb.len();
-        let target_norm_emb = Tensor::from_vec(emb, (1, len), &Device::Cpu)?;
+        ensure!(
+            original.len() == clip.width * clip.height * 3,
+            "Model input shape mismatch"
+        );
+        let x_orig = Tensor::from_slice(original, original.len(), &Device::Cpu)?;
+        let (cls, patches) = clip.features_with_grid(&x_orig, &clip.indices, &clip.coefficients)?;
+        let cls_flat = cls.flatten_all()?;
+        let cls_norm = (cls_flat.sqr()?.sum_all()? + 1e-8)?.sqrt()?;
+        let target_norm_emb = cls_flat
+            .broadcast_div(&cls_norm)?
+            .reshape((1, clip.config.projection))?;
+        let p_norm = (patches.sqr()?.sum_keepdim(D::Minus1)? + 1e-8)?.sqrt()?;
+        let target_norm_patches = patches.broadcast_div(&p_norm)?;
+
+        let mut eot_grids = Vec::new();
+        if eot_jitter {
+            for (x_off, y_off, scale) in [
+                (0.0f32, 0.0f32, 1.0f32),
+                (0.06, 0.06, 0.88),
+                (0.0, 0.0, 0.90),
+                (0.10, 0.10, 0.90),
+            ] {
+                eot_grids.push(ClipObjective::build_bilinear_grid(
+                    clip.width,
+                    clip.height,
+                    clip.config.side,
+                    x_off,
+                    y_off,
+                    scale,
+                )?);
+            }
+        }
         Ok(Self {
             clip,
             target_norm_emb,
+            target_norm_patches,
+            eot_grids,
             eot_jitter,
             step_counter: std::sync::atomic::AtomicU64::new(0),
         })
@@ -310,7 +364,7 @@ impl ClipCosineObjective {
 impl Objective for ClipCosineObjective {
     fn name(&self) -> &str {
         if self.eot_jitter {
-            "clip-vit-b32-cosine-eot-divergence"
+            "clip-vit-b32-cosine-eot-patch-divergence"
         } else {
             "clip-vit-b32-cosine-divergence"
         }
@@ -323,21 +377,36 @@ impl Objective for ClipCosineObjective {
         );
         let x = Var::from_slice(input, input.len(), &Device::Cpu)?;
         let mut x_in = x.as_tensor().clone();
-        if self.eot_jitter {
-            // Deterministic pseudo-random per-step small scale/gain & channel jitter (EoT proxy)
+        let (indices, coefficients) = if self.eot_jitter && !self.eot_grids.is_empty() {
+            // Deterministic per-step spatial crop + gain/bias EoT proxy
             let s = self
                 .step_counter
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let scale = 0.96 + ((s % 5) as f32) * 0.02; // [0.96, 1.04]
             let bias = (((s * 7) % 5) as f32 - 2.0) * 0.005;
             x_in = ((x_in * (scale as f64))? + (bias as f64))?;
-        }
-        let feat = self.clip.features(&x_in)?;
+            let g = &self.eot_grids[(s as usize) % self.eot_grids.len()];
+            (&g.0, &g.1)
+        } else {
+            (&self.clip.indices, &self.clip.coefficients)
+        };
+        let (feat, patches) = self.clip.features_with_grid(&x_in, indices, coefficients)?;
         let norm = (feat.sqr()?.sum_all()? + 1e-8)?.sqrt()?;
         let norm_feat = feat.broadcast_div(&norm)?;
         let cos_sim = norm_feat.mul(&self.target_norm_emb)?.sum_all()?;
-        // Optimizer maximizes loss, so loss = 1.0 - cos_sim
-        let loss = (cos_sim.neg()? + 1.0)?;
+        // Optimizer maximizes loss; combine global CLS + local spatial patch divergence under EoT.
+        let loss = if self.eot_jitter {
+            let p_norm = (patches.sqr()?.sum_keepdim(D::Minus1)? + 1e-8)?.sqrt()?;
+            let norm_patches = patches.broadcast_div(&p_norm)?;
+            let patch_cos = norm_patches
+                .mul(&self.target_norm_patches)?
+                .sum(D::Minus1)?
+                .mean_all()?;
+            let combined_cos = ((cos_sim * 0.65)? + (patch_cos * 0.35)?)?;
+            (combined_cos.neg()? + 1.0)?
+        } else {
+            (cos_sim.neg()? + 1.0)?
+        };
         let gradient = loss
             .backward()?
             .remove(&x)

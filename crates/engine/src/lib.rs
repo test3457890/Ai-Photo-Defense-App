@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 pub mod frequency;
+pub mod latent_proxy;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct Settings {
