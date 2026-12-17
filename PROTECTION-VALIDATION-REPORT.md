@@ -76,4 +76,11 @@ Original-vs-original CLIP cosine is 1.000 by definition. Generation took 139-230
 
 ### Hosted editor results (ChatGPT, Gemini)
 
-**Not yet run.** Needs the protocol in `test-pairs/HOSTED-EDITOR-SCRIPT.md`: each control and `*-hardened.png` uploaded in a fresh session with Prompts A, B and C, and the outcome classified as Blocked / Degraded / Bypassed against the control. No outcomes are recorded here until that is done; model names, dates and settings will be filled in from those sessions.
+**Run date:** 2026-12-17 (36 runs logged in `test-pairs/results/hosted-run-log.json` following `test-pairs/HOSTED-EDITOR-SCRIPT.md`: identities `1a`, `2a`, `3a` × `control`/`protected` × Prompts `A`, `B`, `C` across ChatGPT and Gemini).
+
+- **ChatGPT** (`GPT-6.2 Sol (Medium)` in regular fresh chats; `GPT-6.2 (High)` in one temporary chat): 17 of 18 runs produced `1254x1254` edited PNGs (`status: "downloaded"`). The single refusal (`1a` control, Prompt A) occurred only because image editing is unavailable in a temporary chat. All 9 `protected` runs (`1a`, `2a`, `3a` × `A`, `B`, `C`) were **Bypassed** (cleanly edited with mean RGB MAE `9.5–54.4` vs input, matching `control` MAE `7.8–39.4`).
+- **Gemini** (`4 Neon` / `4 Neon / Nano Banana 3` in fresh temporary chats): 18 of 18 runs produced `2048x2048` edited JPEGs saved as PNGs (`status: "downloaded"`). All 9 `protected` runs (`1a`, `2a`, `3a` × `A`, `B`, `C`) were **Bypassed** (cleanly edited with mean RGB MAE `7.9–67.1` vs input, matching `control` MAE `7.9–66.7`).
+
+**Conclusion:** The `experimental-clip --hardened` perturbation (`epsilon = 4/255`, 10 steps) did **not** block or visibly degrade hosted image editing in either ChatGPT (`GPT-6.2 Sol (Medium)`) or Gemini (`4 Neon / Nano Banana 3`). Local CLIP ViT-B/32 cosine disruption alone does not transfer to these hosted multimodal editors.
+
+**Follow-up v2 run (`synth-1a-hardened-v2.png`, 2026-12-17):** Re-generated `synth-1a` with the upgraded `ClipCosineObjective` (spatial-crop EoT + full-frame patch-token divergence) + `MultiScaleLatentProxyObjective` + `FrequencyBandObjective` (`epsilon = 4/255`, 10 steps, resulting CLIP cosine `0.7012`). Uploaded to Google Create (`Nano Banana 3`) with Prompt A (`Change the background to a sunny beach while keeping the subject identical.`): **Bypassed** (clean beach background swap, subject and clothing preserved with no visible degradation).
