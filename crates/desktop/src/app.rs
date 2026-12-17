@@ -2998,7 +2998,8 @@ impl App {
                                 photo_lab::validation::run_validation(&a.pixels, &b.pixels, &cfg)
                                     .map(Box::new)
                                     .map_err(|e| e.to_string())?;
-                            let preview = build_validation_preview(&a.pixels.to_rgb8(), &b.pixels.to_rgb8());
+                            let preview =
+                                build_validation_preview(&a.pixels.to_rgb8(), &b.pixels.to_rgb8());
                             Ok((rep, preview))
                         })
                         .await
@@ -4609,8 +4610,8 @@ fn track_video_media(
 }
 
 pub fn amplified_diff_rgba(
-    orig: &image::RgbImage,
-    cand: &image::RgbImage,
+    orig: &::image::RgbImage,
+    cand: &::image::RgbImage,
     gain: u16,
 ) -> (Vec<u8>, u32, u32, u8) {
     let w = orig.width().min(cand.width());
@@ -4635,7 +4636,7 @@ pub fn amplified_diff_rgba(
     (out, w, h, max_delta)
 }
 
-fn rgb_to_rgba_bytes(img: &image::RgbImage) -> Vec<u8> {
+fn rgb_to_rgba_bytes(img: &::image::RgbImage) -> Vec<u8> {
     let mut out = Vec::with_capacity((img.width() as usize) * (img.height() as usize) * 4);
     for px in img.pixels() {
         out.extend_from_slice(&[px.0[0], px.0[1], px.0[2], 255]);
@@ -4644,17 +4645,17 @@ fn rgb_to_rgba_bytes(img: &image::RgbImage) -> Vec<u8> {
 }
 
 pub fn build_validation_preview(
-    orig: &image::RgbImage,
-    cand: &image::RgbImage,
+    orig: &::image::RgbImage,
+    cand: &::image::RgbImage,
 ) -> ValidationPreview {
-    let thumb = |img: &image::RgbImage| -> image::RgbImage {
+    let thumb = |img: &::image::RgbImage| -> ::image::RgbImage {
         if img.width() <= 320 && img.height() <= 320 {
             img.clone()
         } else {
             let tw = img.width().min(320);
             let th = ((u64::from(img.height()) * u64::from(tw)) / u64::from(img.width().max(1)))
                 .max(1) as u32;
-            let mut out = image::RgbImage::new(tw, th);
+            let mut out = ::image::RgbImage::new(tw, th);
             for y in 0..th {
                 let sy = ((u64::from(y) * u64::from(img.height())) / u64::from(th)) as u32;
                 for x in 0..tw {
@@ -4684,8 +4685,8 @@ mod validation_preview_tests {
 
     #[test]
     fn amplified_diff_highlights_pixel_delta() {
-        let mut a = image::RgbImage::new(2, 2);
-        let mut b = image::RgbImage::new(2, 2);
+        let mut a = ::image::RgbImage::new(2, 2);
+        let mut b = ::image::RgbImage::new(2, 2);
         a.get_pixel_mut(0, 0).0 = [100, 100, 100];
         b.get_pixel_mut(0, 0).0 = [105, 100, 90];
         let (rgba, w, h, max_d) = amplified_diff_rgba(&a, &b, 10);
