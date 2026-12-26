@@ -26,11 +26,11 @@
 
 - Branch: `feat/privacy-export-provenance-audit`
 - Baseline `main` SHA: `58011b1f9b6e5a94cfd8a4a4908a5cfc93a20bf0`
-- Feature commit SHA: recorded in the follow-up commit containing the Draft PR URL.
+- Feature commit SHA: `5ae1d4674b72e01d322f445614a8af3eb3f9a870`
 
 ## Pull request link
 
-- Pending creation immediately after push.
+- https://github.com/test3457890/Ai-Photo-Defense-App/pull/42 (Draft PR #42)
 
 ## Tests performed and actual results
 
