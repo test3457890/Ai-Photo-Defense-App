@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 #[cfg(feature = "c2pa")]
 pub mod c2pa_cred;
 pub mod codes;
+pub mod export_audit;
 #[cfg(feature = "faces")]
 pub mod faces;
 pub mod forensics;
