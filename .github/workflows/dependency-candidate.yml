@@ -1,0 +1,25 @@
+name: Dependency candidate validation
+on:
+  push:
+    branches: [fix/portfolio-dependency-candidate-2026-12-27]
+permissions:
+  contents: read
+jobs:
+  candidate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Refresh workspace lock without unrelated upgrades
+        run: |
+          cargo metadata --format-version 1 --no-deps >/dev/null
+          cargo tree --workspace --all-features --target all > /tmp/workspace-tree.txt
+          ! grep -E 'zbus v4\.4\.0|dark-light v1\.1\.1' /tmp/workspace-tree.txt
+          cargo metadata --locked --format-version 1 --no-deps >/dev/null
+          git diff --stat -- Cargo.lock
+      - name: Upload resolved lock
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: candidate-lock
+          path: Cargo.lock
