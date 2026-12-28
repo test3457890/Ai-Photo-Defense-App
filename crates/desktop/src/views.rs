@@ -2222,6 +2222,65 @@ fn lab(app: &App) -> El<'_> {
     ]
     .spacing(6);
 
+    if let Some(prev) = &app.validation_preview {
+        let gain_label = if app.validation_diff_gain_20x {
+            "Diff gain: 20x (click for 10x)"
+        } else {
+            "Diff gain: 10x (click for 20x)"
+        };
+        let diff_handle = if app.validation_diff_gain_20x {
+            prev.diff_20x.clone()
+        } else {
+            prev.diff_10x.clone()
+        };
+        c = c
+            .push(
+                row![
+                    small(format!(
+                        "SIDE-BY-SIDE COMPARISON · Max channel delta: {}/255",
+                        prev.max_channel_delta
+                    )),
+                    btn(gain_label, Some(Message::ToggleValidationDiffGain)),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .push(
+                row![
+                    column![
+                        small("Original"),
+                        iced::widget::image(prev.orig.clone())
+                            .width(Length::Fill)
+                            .height(Length::Fixed(180.0)),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
+                    column![
+                        small("Protected / Candidate"),
+                        iced::widget::image(prev.cand.clone())
+                            .width(Length::Fill)
+                            .height(Length::Fixed(180.0)),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
+                    column![
+                        small(if app.validation_diff_gain_20x {
+                            "Amplified Difference (20x)"
+                        } else {
+                            "Amplified Difference (10x)"
+                        }),
+                        iced::widget::image(diff_handle)
+                            .width(Length::Fill)
+                            .height(Length::Fixed(180.0)),
+                    ]
+                    .spacing(3)
+                    .width(Length::Fill),
+                ]
+                .spacing(8),
+            )
+            .push(horizontal_rule(1));
+    }
+
     if let Some(rep) = &app.validation_report {
         c = c
             .push(small(format!(
@@ -2661,20 +2720,37 @@ fn media_panel<'a>(app: &'a App, m: &'a MediaEntry, compact: bool) -> El<'a> {
             .spacing(6)
             .align_y(Alignment::Center),
         );
-        c = c.push(
-            row![
-                btn(
-                    "Redact Range & Re-encode MP4",
-                    idle.then_some(Message::VideoRedact)
-                ),
-                btn(
-                    "Track Object from Playhead & Redact MP4",
-                    idle.then_some(Message::VideoTrackAndRedact)
-                ),
-            ]
-            .spacing(8)
-            .align_y(Alignment::Center),
-        );
+        c = c
+            .push(
+                row![
+                    btn(
+                        "Redact Range & Re-encode MP4",
+                        idle.then_some(Message::VideoRedact)
+                    ),
+                    btn(
+                        "Track Object from Playhead & Redact MP4",
+                        idle.then_some(Message::VideoTrackAndRedact)
+                    ),
+                ]
+                .spacing(8)
+                .align_y(Alignment::Center),
+            )
+            .push(
+                row![
+                    small("Manual box override (optional): frame"),
+                    text_input("frame #", &m.video_override_frame)
+                        .on_input(Message::VideoOverrideFrame)
+                        .width(Length::Fixed(72.0))
+                        .size(FONT_SMALL),
+                    small("box x,y,w,h"),
+                    text_input("x,y,w,h", &m.video_override_rect)
+                        .on_input(Message::VideoOverrideRect)
+                        .width(Length::Fixed(130.0))
+                        .size(FONT_SMALL),
+                ]
+                .spacing(6)
+                .align_y(Alignment::Center),
+            );
         for w in &m.video_track_warnings {
             c = c.push(
                 container(small(format!("Tracking warning: {w}")))

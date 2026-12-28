@@ -1,0 +1,20 @@
+name: Portfolio platform updater syntax
+on:
+  pull_request:
+    paths: ['scripts/update-source.ps1', '.github/workflows/portfolio-platform.yml']
+permissions:
+  contents: read
+jobs:
+  parse:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Parse updater without invoking it
+        shell: powershell
+        run: |
+          $tokens = $null
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path 'scripts/update-source.ps1').Path, [ref]$tokens, [ref]$errors)
+          if ($errors.Count) { $errors | Format-List; throw 'Updater syntax errors' }
