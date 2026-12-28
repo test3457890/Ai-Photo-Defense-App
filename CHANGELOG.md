@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased (branch `feat/privacy-export-provenance-audit`)
+
+- **Independent Flattened-Export Verification (`photo-privacy::export_audit`):** Decodes exported raster bytes directly from memory to verify opaque pixel replacement in redacted regions (catching unredacted/blurred regions and transparency holes), residual metadata/code/text findings, SHA-256 and BLAKE3 provenance digests, distinct original preservation, and unsupported container gating (`GIF`, `TIFF`, unknown fail closed).
+- **Accessible Reporting & Regression Suite:** Added `accessible_announcements()` (screen-reader-friendly plain-language status lines omitting sensitive values and stating unexamined categories + non-immunity limits), `to_markdown()`, integration tests in `crates/privacy/tests/export_verification.rs`, and `docs/MEDIA_PRIVACY_VERIFICATION.md`. Experimental adversarial research remains separate; no claim of immunity from recognition, cloning, or model training is made.
+
 ## 1.0.1 (2026-11-27)
 
 - **Desktop Shortcut Option:** Added **Create Desktop Shortcut** in the Startup Wizard and Main Menu (creates a native `.lnk` shortcut on Windows or `.desktop` entry on Linux).
