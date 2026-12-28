@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Linux packages:** the release workflow builds on Ubuntu 22.04 (glibc 2.35) and starts the AppImage before keeping it. The 1.0.1 Linux packages need glibc 2.43 and do not start on Ubuntu 24.04.
 - **C2PA signing:** exports are signed before they are saved, so the recorded output hash matches the file. Signing now accepts only ES256 keys, as documented.
 - **Video redaction:** empty, out-of-frame or never-applied regions are refused, and weak blur no longer counts as verified. Blur is reported as visual concealment only.
 - **CLI video tracking:** export stops when tracking is uncertain. Review the frames, then pass `--accept-tracking-gaps` to export anyway.

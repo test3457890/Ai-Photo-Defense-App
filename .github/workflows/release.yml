@@ -58,7 +58,9 @@ jobs:
           retention-days: 14
 
   linux-packages:
-    runs-on: ubuntu-latest
+    # The build system sets the oldest Linux that can start the app. ubuntu-latest moved to glibc 2.43,
+    # so the 1.0.1 packages fail to start on Ubuntu 24.04. This image has glibc 2.35.
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,6 +98,17 @@ jobs:
           echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  appimagetool.AppImage" | sha256sum -c -
           chmod +x appimagetool.AppImage
           ARCH=x86_64 ./appimagetool.AppImage --appimage-extract-and-run AppDir dist/ai-photo-defense-linux-x64-unsigned.AppImage
+      - name: Check that the packages start on the oldest supported Linux
+        run: |
+          newest=$(objdump -T target/release/photo-desktop target/release/photo-defense | grep -o 'GLIBC_2\.[0-9.]*' | sort -Vu | tail -1)
+          echo "Newest glibc symbol: $newest"
+          test "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35
+          sudo apt-get install -y --no-install-recommends xvfb fonts-dejavu-core libxkbcommon-x11-0 libxkbcommon0 libx11-xcb1 libxcursor1 libxrandr2 libxi6
+          export APD_DATA_DIR="$RUNNER_TEMP/apd-smoke"
+          status=0
+          xvfb-run -a -s '-screen 0 1280x800x24' timeout 15 dist/ai-photo-defense-linux-x64-unsigned.AppImage --appimage-extract-and-run || status=$?
+          # The window stays open until timeout stops it, so 124 means that it started.
+          test "$status" -eq 124
       - name: Generate checksums
         run: |
           cp LICENSE THIRD_PARTY.md PRIVACY.md dist/
