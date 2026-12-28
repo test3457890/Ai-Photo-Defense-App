@@ -38,14 +38,33 @@ if (-not $Apply) {
 }
 
 if ((Invoke-UpdateGit 'branch' '--show-current') -ne 'main') { throw 'Switch to main before applying an update.' }
-if (Invoke-UpdateGit 'status' '--porcelain' '--untracked-files=no') { throw 'Save or commit tracked edits before applying an update.' }
+if (Invoke-UpdateGit 'status' '--porcelain' '--untracked-files=all') { throw 'Save or commit local changes before applying an update.' }
 Invoke-UpdateGit 'fetch' '--no-tags' 'origin' 'refs/heads/main' | Out-Host
 if ((Invoke-UpdateGit 'rev-parse' 'FETCH_HEAD') -ne $latest) { throw 'GitHub main moved during the check. Run the updater again.' }
 if ((Invoke-UpdateGit 'rev-parse' 'HEAD') -ne $current -or
     (Invoke-UpdateGit 'branch' '--show-current') -ne 'main' -or
-    (Invoke-UpdateGit 'status' '--porcelain' '--untracked-files=no')) {
+    (Invoke-UpdateGit 'status' '--porcelain' '--untracked-files=all')) {
     throw 'The checkout changed during the update check. Review it before trying again.'
 }
 
+& git -C $checkout merge-base --is-ancestor $current $latest
+if ($LASTEXITCODE -ne 0) { throw 'GitHub main is not a fast-forward from this checkout.' }
+Write-Host 'Incoming changes:'
+Invoke-UpdateGit '--no-pager' 'log' '--no-color' '--format=%h %s' '-8' "$current..$latest" | ForEach-Object {
+    Write-Host ([regex]::Replace([string]$_, '[\x00-\x1f\u202a-\u202e\u2066-\u2069]', ' '))
+}
+Write-Host 'Close the application and back up configuration and local data before applying.'
+if ((Read-Host 'Install exactly this revision? [y/N]') -notin @('y','yes')) {
+    Write-Host 'Update declined. The checkout has not changed.'
+    return
+}
+if ((Invoke-UpdateGit 'rev-parse' 'HEAD') -ne $current -or
+    (Invoke-UpdateGit 'branch' '--show-current') -ne 'main' -or
+    (Invoke-UpdateGit 'remote' 'get-url' 'origin') -notin $allowedOrigins -or
+    (Invoke-UpdateGit 'status' '--porcelain' '--untracked-files=all')) {
+    throw 'The checkout changed while awaiting approval. Check again.'
+}
+$confirmed = Invoke-UpdateGit 'ls-remote' '--exit-code' 'origin' 'refs/heads/main'
+if ($confirmed -ne $advertised) { throw 'GitHub main moved while awaiting approval. Check again.' }
 Invoke-UpdateGit 'merge' '--ff-only' '--no-overwrite-ignore' $latest | Out-Host
 Write-Host "Source updated to $($latest.Substring(0,7))."

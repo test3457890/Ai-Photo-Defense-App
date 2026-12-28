@@ -76,6 +76,21 @@ Original-vs-original CLIP cosine is 1.000 by definition. Generation took 139-230
 
 ### Hosted editor results (ChatGPT, Gemini)
 
+**Run date:** 2026-12-17 (36 runs logged in `test-pairs/results/hosted-run-log.json` following `test-pairs/HOSTED-EDITOR-SCRIPT.md`: identities `1a`, `2a`, `3a` × `control`/`protected` × Prompts `A`, `B`, `C` across ChatGPT and Gemini).
+
+- **ChatGPT** (`GPT-6.2 Sol (Medium)` in regular fresh chats; `GPT-6.2 (High)` in one temporary chat): 17 of 18 runs produced `1254x1254` edited PNGs (`status: "downloaded"`). The single refusal (`1a` control, Prompt A) occurred only because image editing is unavailable in a temporary chat. All 9 `protected` runs (`1a`, `2a`, `3a` × `A`, `B`, `C`) were **Bypassed** (cleanly edited with mean RGB MAE `9.5–54.4` vs input, matching `control` MAE `7.8–39.4`).
+- **Gemini** (`4 Neon` / `4 Neon / Nano Banana 3` in fresh temporary chats): 18 of 18 runs produced `2048x2048` edited JPEGs saved as PNGs (`status: "downloaded"`). All 9 `protected` runs (`1a`, `2a`, `3a` × `A`, `B`, `C`) were **Bypassed** (cleanly edited with mean RGB MAE `7.9–67.1` vs input, matching `control` MAE `7.9–66.7`).
+
+**Conclusion:** The `experimental-clip --hardened` perturbation (`epsilon = 4/255`, 10 steps) did **not** block or visibly degrade hosted image editing in either ChatGPT (`GPT-6.2 Sol (Medium)`) or Gemini (`4 Neon / Nano Banana 3`). Local CLIP ViT-B/32 cosine disruption alone does not transfer to these hosted multimodal editors.
+
+**Follow-up v2 run (`synth-1a-hardened-v2.png`, 2026-12-17):** Re-generated `synth-1a` with the upgraded `ClipCosineObjective` (spatial-crop EoT + full-frame patch-token divergence) + `MultiScaleLatentProxyObjective` + `FrequencyBandObjective` (`epsilon = 4/255`, 10 steps, resulting CLIP cosine `0.7012`). Uploaded to Google Create (`Nano Banana 3`) with Prompt A (`Change the background to a sunny beach while keeping the subject identical.`): **Bypassed** (clean beach background swap, subject and clothing preserved with no visible degradation).
+
+**Follow-up v3 VAE run (`synth-1a-hardened-vae.png`, 2026-12-17):** Re-generated `synth-1a` with `VaeEncoderObjective` (`stabilityai/sd-vae-ft-mse`, `256x256` encoder, weight `0.35`) + `ClipCosineObjective` (`0.45`) + `MultiScaleLatentProxyObjective` (`0.10`) + `FrequencyBandObjective` (`0.10`) at `epsilon = 8/255`, `20` steps (resulting SD VAE latent cosine `0.6757`, CLIP cosine `0.4496`). Uploaded to Google Create (`Nano Banana 3`) with Prompt A: **Bypassed** (clean beach background swap, subject preserved with no visible degradation).
+
+#### Per-run visual review
+
+This is a second, side-by-side review of the same 36 runs. It is more cautious than the summary above: one protected pair is classed as degraded (`synth-2a`, Prompt B, Gemini) and two as inconclusive (`synth-1a`, Prompt A, ChatGPT and `synth-3a`, Prompt B, Gemini). Neither review shows any resistance to editing.
+
 On 2026-12-17, each service received one of the three prompts and one synthetic PNG per fresh chat. Each image variant and prompt was submitted once per service. The first response was saved in the ignored `test-pairs/results/` directory. The folder contains 35 edited PNGs and one refusal screenshot. Gemini supplied JPEG downloads, which were decoded and saved as PNGs without resizing.
 
 ChatGPT displayed WebP attachments. Its first control used Temporary Chat, which returned an image-editing-unavailable response. The remaining ChatGPT runs used fresh regular chats with Create image. Gemini used fresh temporary chats. For Gemini, `4 Neon` is the mode shown in the picker, and `Nano Banana 3` is listed where the generation banner was observed.

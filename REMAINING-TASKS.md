@@ -18,6 +18,19 @@
 - **Claude on-device:** Run `Install-AI-Photo-Defense.cmd --update --no-launch` to verify the full release build and shortcut launch, then visually verify the Validation Center Side-by-Side / 10x / 20x diff panel and Video manual box override inputs.
 - **ChatGPT & Gemini image-generation/editing testing:** Export protected images from `photo-cli` / `photo-desktop` (with `--hardened` once CLIP weights are placed in `models/`) and test whether hosted image-edit models alter or preserve protected portraits, recording empirical results honestly in `PROTECTION-VALIDATION-REPORT.md`.
 
+## Handoff Notes for Next AI Session (Updated 2026-12-17)
+- **Merged in PR #39:**
+  - `crates/engine/src/latent_proxy.rs`: `MultiScaleLatentProxyObjective` (1x/2x/4x directional + Laplacian pyramid divergence).
+  - `crates/engine/src/clip.rs`: `ClipCosineObjective` upgraded with precomputed spatial-crop EoT grids and full-frame patch-token cosine divergence.
+  - `crates/engine/src/vae.rs`: `VaeEncoderObjective` (differentiable Diffusers SD 1.5 / SDXL `AutoencoderKL` `encoder.*` surrogate via Candle autodiff).
+  - `crates/cli/src/main.rs`: `--vae-model` and `--vae-manifest` flags on `photo-cli experimental-clip --hardened`.
+- **Local environment notes (Windows 11 + Docker/WSL2):**
+  - Windows Smart App Control (`VerifiedAndReputablePolicyState = 1`) blocks local Cargo `build_script_build.exe` (`os error 4551`). Run Rust builds/tests via Docker (`rust:1.100.0` with `apd-cargo-cache` and `apd-target-linux` volumes) or CI.
+  - Local `models/` contains `clip-vit-b-32.safetensors` + manifest and `sd-vae-ft-mse.safetensors` (`stabilityai/sd-vae-ft-mse`) + manifest (both gitignored).
+- **Empirical status & next technical steps:**
+  - All 36 initial ChatGPT/Gemini runs, `synth-1a-hardened-v2.png` (CLIP+proxy, `eps=4`), and `synth-1a-hardened-vae.png` (CLIP+SD1.5-VAE, `eps=8`, 20 steps) were **Bypassed** by Nano Banana 3 / GPT-6.2 Sol.
+  - Next experiments to test transferability: (1) targeted PhotoGuard-style fixed-target latent clamping (pushing VAE/vision latents toward a constant gray/noise target rather than cosine divergence), (2) larger vision-encoder ensembles (SigLIP / CLIP ViT-L/14) at higher resolution (`512px`+), and (3) code-signing Windows CI release binaries for Smart App Control compatibility.
+
 ## Blocked / External
 - **Physical Voice-Assistant Testing:** Requires physical Siri, Google Assistant, Alexa, and Meta AI devices.
 - **Voice-Cloning Resistance:** Requires a licensed local voice-cloning synthesis model + purification benchmark.
