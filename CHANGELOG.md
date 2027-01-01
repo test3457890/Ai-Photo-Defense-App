@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **C2PA signing:** exports are signed before they are saved, so the recorded output hash matches the file. Signing now accepts only ES256 keys, as documented.
+- **Video redaction:** empty, out-of-frame or never-applied regions are refused, and weak blur no longer counts as verified. Blur is reported as visual concealment only.
+- **CLI video tracking:** export stops when tracking is uncertain. Review the frames, then pass `--accept-tracking-gaps` to export anyway.
+- **Startup cleanup:** temporary files are left alone while another copy of the app holds the session lock.
+- **Independent Flattened-Export Verification (`photo-privacy::export_audit`):** Decodes exported raster bytes directly from memory to verify opaque pixel replacement in redacted regions (catching unredacted/blurred regions and transparency holes), residual metadata/code/text findings, SHA-256 and BLAKE3 provenance digests, distinct original preservation, and unsupported container gating (`GIF`, `TIFF`, unknown fail closed).
+- **Accessible Reporting & Regression Suite:** Added `accessible_announcements()` (screen-reader-friendly plain-language status lines omitting sensitive values and stating unexamined categories + non-immunity limits), `to_markdown()`, integration tests in `crates/privacy/tests/export_verification.rs`, and `docs/MEDIA_PRIVACY_VERIFICATION.md`. Experimental adversarial research remains separate; no claim of immunity from recognition, cloning, or model training is made.
+
 ## 1.0.1 (2026-11-27)
 
 - **Desktop Shortcut Option:** Added **Create Desktop Shortcut** in the Startup Wizard and Main Menu (creates a native `.lnk` shortcut on Windows or `.desktop` entry on Linux).

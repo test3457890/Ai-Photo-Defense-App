@@ -72,3 +72,8 @@ CLI export image and sidecar publication are separate; an image can be saved whe
 - Local playback uses the operating system audio device only; nothing is uploaded and no network code was added.
 - `cargo audit`: no vulnerabilities; the 16 informational warnings are unchanged from Part 3 (none comes from the new audio crates). `cargo deny check`: advisories, bans, licences and sources ok (MPL-2.0 already allowed).
 - Still open: fuzzing with coverage guidance, decoder process isolation, a review of any future video codec before it touches untrusted bitstreams.
+
+## Updater prerequisite dependency remediation (2026-12-27)
+
+- RUSTSEC-2026-0724 affected zbus 4.4.0 through Iced's optional automatic system theme detection. The application explicitly sets its Graphite or Paper theme and does not use automatic system theme detection. Remove only that optional Iced feature; retain the application's theme selector and all other Iced features.
+- Cargo resolved the existing workspace lock without adding or upgrading packages; the unused dark-light/zbus dependency chain was removed. No security audit exceptions were added. Full platform tests, compilation and cargo-deny remain mandatory before merging.

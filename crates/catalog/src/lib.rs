@@ -3,8 +3,9 @@
 //! never stores pixels. GPS coordinates are not copied into the catalog.
 //!
 //! The thumbnail cache is OFF by default because cached previews can reveal sensitive content.
-//! When enabled it lives in a user-chosen directory and `clear` overwrites files before deleting
-//! them (best effort: SSD wear levelling and file-system snapshots can retain old blocks).
+//! When enabled it uses namespaced files in a user-chosen directory. Clearing unlinks only
+//! those entries; it never overwrites data, which could also belong to another hard link.
+//! Deletion does not guarantee erasure from SSDs, snapshots, backups or other links.
 use anyhow::{Context, Result, ensure};
 use photo_log::{Code, Component};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -300,11 +301,19 @@ impl ThumbCache {
     pub fn is_enabled(&self) -> bool {
         self.dir.is_some()
     }
+    fn valid_hash(hash: &str) -> bool {
+        !hash.is_empty() && hash.len() <= 64 && hash.chars().all(|c| c.is_ascii_hexdigit())
+    }
+    fn owned_name(path: &Path) -> bool {
+        path.file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("apd-thumb-"))
+            .and_then(|name| name.strip_suffix(".png"))
+            .is_some_and(Self::valid_hash)
+    }
     fn file(&self, hash: &str) -> Option<PathBuf> {
         let d = self.dir.as_ref()?;
-        hash.chars()
-            .all(|c| c.is_ascii_hexdigit())
-            .then(|| d.join(format!("{}.png", &hash[..hash.len().min(64)])))
+        Self::valid_hash(hash).then(|| d.join(format!("apd-thumb-{hash}.png")))
     }
     pub fn get_or_make(
         &self,
@@ -329,32 +338,27 @@ impl ThumbCache {
             .as_ref()
             .and_then(|d| std::fs::read_dir(d).ok())
             .map(|r| {
-                r.filter_map(|e| e.ok()?.metadata().ok())
-                    .map(|m| m.len())
-                    .sum()
+                r.filter_map(|entry| {
+                    let path = entry.ok()?.path();
+                    if !Self::owned_name(&path) {
+                        return None;
+                    }
+                    let meta = std::fs::symlink_metadata(path).ok()?;
+                    meta.is_file().then_some(meta.len())
+                })
+                .sum()
             })
             .unwrap_or(0)
     }
-    /// Overwrites each cached file with zeros, syncs, then deletes it.
+    /// Unlinks only namespaced cache entries. Never overwrites shared hard-link contents.
     pub fn clear(&self) -> Result<usize> {
         let Some(d) = &self.dir else { return Ok(0) };
         let mut n = 0;
         for e in std::fs::read_dir(d)?.filter_map(|e| e.ok()) {
             let p = e.path();
             let m = std::fs::symlink_metadata(&p)?;
-            if !m.is_file() || p.extension().is_none_or(|x| x != "png") {
+            if !m.is_file() || !Self::owned_name(&p) {
                 continue;
-            }
-            if let Ok(mut f) = std::fs::OpenOptions::new().write(true).open(&p) {
-                use std::io::Write;
-                let zeros = vec![0u8; 64 * 1024];
-                let mut left = m.len();
-                while left > 0 {
-                    let k = left.min(zeros.len() as u64) as usize;
-                    f.write_all(&zeros[..k])?;
-                    left -= k as u64;
-                }
-                f.sync_all()?;
             }
             std::fs::remove_file(&p)?;
             n += 1;
@@ -462,7 +466,7 @@ mod tests {
         assert_eq!(c.albums().unwrap(), vec![(alb, "Summer".into(), 1)]);
     }
     #[test]
-    fn thumbnail_cache_off_by_default_and_secure_clear() {
+    fn thumbnail_cache_off_by_default_and_clear() {
         assert!(!ThumbCache::disabled().is_enabled());
         let d = tempfile::tempdir().unwrap();
         let cache = ThumbCache::enabled(d.path().join("thumbs")).unwrap();
@@ -486,5 +490,22 @@ mod tests {
         assert!(!d.path().join("evil.png").exists());
         assert_eq!(cache.clear().unwrap(), 1);
         assert_eq!(cache.size_bytes(), 0);
+    }
+
+    #[test]
+    fn cache_clear_preserves_unrelated_images_and_hard_link_contents() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache_dir = dir.path().join("cache");
+        let cache = ThumbCache::enabled(cache_dir.clone()).unwrap();
+        let original = dir.path().join("original.png");
+        std::fs::write(&original, b"original pixels").unwrap();
+        let unrelated = cache_dir.join("family.png");
+        std::fs::write(&unrelated, b"unrelated image").unwrap();
+        std::fs::hard_link(&original, cache_dir.join("apd-thumb-abcdef.png")).unwrap();
+        assert_eq!(cache.size_bytes(), b"original pixels".len() as u64);
+        assert_eq!(cache.clear().unwrap(), 1);
+        assert_eq!(cache.size_bytes(), 0);
+        assert_eq!(std::fs::read(&original).unwrap(), b"original pixels");
+        assert_eq!(std::fs::read(&unrelated).unwrap(), b"unrelated image");
     }
 }
