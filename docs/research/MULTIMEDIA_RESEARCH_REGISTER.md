@@ -14,7 +14,7 @@ effectiveness number from any paper is reported as a property of this applicatio
 | Project | Licence | What it is | Used | Decision |
 |---|---|---|---|---|
 | Symphonia (pdeljanov/Symphonia) | MPL-2.0 (verified via crate metadata, cargo-deny) | Pure-Rust audio demuxers and decoders | **Yes**, unmodified library, features `aac, alac, flac, isomp4, mkv, mp3, ogg, pcm, vorbis, wav` | Audio decode path. MPL-2.0 is file-level copyleft; we do not modify its files |
-| rodio + cpal (RustAudio) | rodio MIT OR Apache-2.0, cpal Apache-2.0 (crate metadata, cargo-deny) | Audio output | **Yes**, rodio 0.19 with default features off (no decoders), local A/B preview only | Needs ALSA headers on Linux builds |
+| rodio + cpal (RustAudio) | rodio MIT OR Apache-2.0, cpal Apache-2.0 (crate metadata, cargo-deny) | Audio output | **Yes**, rodio 0.23 with only the `playback` feature on (no decoders), local A/B preview only | Needs ALSA headers on Linux builds |
 | hound | Apache-2.0 | WAV writer | **Yes** | Export container |
 | ebur128 | MIT | EBU R128 loudness, true peak, LRA | **Yes** | Loudness matching and analysis |
 | rustfft | MIT OR Apache-2.0 | FFT | **Yes** | Spectrogram and protection engine STFT |

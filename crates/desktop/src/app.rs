@@ -399,9 +399,8 @@ impl std::fmt::Debug for Pcm {
     }
 }
 pub struct Player {
-    _stream: rodio::OutputStream,
-    handle: rodio::OutputStreamHandle,
-    sink: Option<rodio::Sink>,
+    device: rodio::MixerDeviceSink,
+    sink: Option<rodio::Player>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -3496,13 +3495,10 @@ impl App {
                 match r {
                     Ok(pcm) => {
                         if self.player.is_none() {
-                            match rodio::OutputStream::try_default() {
-                                Ok((stream, handle)) => {
-                                    self.player = Some(Player {
-                                        _stream: stream,
-                                        handle,
-                                        sink: None,
-                                    })
+                            match rodio::DeviceSinkBuilder::open_default_sink() {
+                                Ok(mut device) => {
+                                    device.log_on_drop(false);
+                                    self.player = Some(Player { device, sink: None })
                                 }
                                 Err(e) => {
                                     self.note(format!("No audio output device: {e}"));
@@ -3514,18 +3510,20 @@ impl App {
                             if let Some(old) = p.sink.take() {
                                 old.stop();
                             }
-                            match rodio::Sink::try_new(&p.handle) {
-                                Ok(sink) => {
+                            match (std::num::NonZero::new(pcm.1), std::num::NonZero::new(pcm.2)) {
+                                (Some(channels), Some(sample_rate)) => {
+                                    let sink = rodio::Player::connect_new(p.device.mixer());
                                     sink.set_volume(gain);
                                     sink.append(rodio::buffer::SamplesBuffer::new(
-                                        pcm.1,
-                                        pcm.2,
+                                        channels,
+                                        sample_rate,
                                         (*pcm.0).clone(),
                                     ));
                                     p.sink = Some(sink);
                                     self.note(format!("Playing at {:+.1} dB loudness-matched gain (first 2 minutes).", 20. * gain.log10()));
                                 }
-                                Err(e) => self.note(format!("Playback failed: {e}")),
+                                _ => self
+                                    .note("Playback failed: invalid channel count or sample rate"),
                             }
                         }
                     }

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Audio preview:** local playback now uses rodio 0.23 and cpal 0.18.
 - **C2PA signing:** exports are signed before they are saved, so the recorded output hash matches the file. Signing now accepts only ES256 keys, as documented.
 - **Video redaction:** empty, out-of-frame or never-applied regions are refused, and weak blur no longer counts as verified. Blur is reported as visual concealment only.
 - **CLI video tracking:** export stops when tracking is uncertain. Review the frames, then pass `--accept-tracking-gaps` to export anyway.
