@@ -5,7 +5,7 @@
 //! Passed, PartiallyEffective, Failed, Inconclusive, NotTested, Unsupported.
 //! Never invents an overall protection percentage and never fabricates results.
 
-#[cfg(feature = "clip")]
+#[cfg(any(feature = "clip", feature = "faces"))]
 use crate::transform;
 use crate::{DurabilityReport, evaluate_durability};
 use anyhow::Result;
