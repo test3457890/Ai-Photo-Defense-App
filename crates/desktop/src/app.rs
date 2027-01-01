@@ -1,5 +1,8 @@
 //! Application state, messages and update logic.
-use crate::{theme, views};
+use crate::{
+    playback::{self, Playback},
+    theme, views,
+};
 use iced::widget::{image, pane_grid};
 use iced::{Event, Point, Subscription, Task, keyboard, window};
 use photo_core::ExportFormat;
@@ -398,10 +401,6 @@ impl std::fmt::Debug for Pcm {
         write!(f, "Pcm({} samples)", self.0.len())
     }
 }
-pub struct Player {
-    device: rodio::MixerDeviceSink,
-    sink: Option<rodio::Player>,
-}
 
 #[derive(Debug, Clone, Default)]
 pub struct Perf {
@@ -555,7 +554,7 @@ pub enum Message {
         >,
     ),
     Play(usize, bool),
-    PlayReady(Result<Pcm, String>, f32),
+    PlayReady(u64, Result<Pcm, String>, f32),
     VideoScrub(f64),
     VideoFrameReady(usize, Result<(f64, u32, u32, Vec<u8>), String>),
     VideoTogglePlay,
@@ -678,8 +677,7 @@ pub struct App {
     pub focus_media: bool,
     pub seg_start: String,
     pub seg_end: String,
-    pub player: Option<Player>,
-    pub playing: Option<(usize, bool)>,
+    pub playback: Playback,
     pub voice_model_dir: Option<PathBuf>,
     pub face_model_path: Option<PathBuf>,
     pub clip_model_path: Option<PathBuf>,
@@ -1444,8 +1442,7 @@ impl App {
             focus_media: false,
             seg_start: String::new(),
             seg_end: String::new(),
-            player: None,
-            playing: None,
+            playback: Playback::default(),
             voice_model_dir: None,
             face_model_path: None,
             clip_model_path: None,
@@ -3479,7 +3476,7 @@ impl App {
                 let gain = lufs
                     .map(|l| 10f64.powf((-23. - l) / 20.).clamp(0.05, 4.) as f32)
                     .unwrap_or(1.);
-                self.playing = Some((i, processed));
+                let request = self.playback.request((i, processed));
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
@@ -3488,63 +3485,33 @@ impl App {
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()))
                     },
-                    move |r| Message::PlayReady(r, gain),
+                    move |r| Message::PlayReady(request, r, gain),
                 );
             }
-            Message::PlayReady(r, gain) => {
-                match r {
-                    Ok(pcm) => {
-                        if self.player.is_none() {
-                            match rodio::DeviceSinkBuilder::open_default_sink() {
-                                Ok(mut device) => {
-                                    device.log_on_drop(false);
-                                    self.player = Some(Player { device, sink: None })
-                                }
-                                Err(e) => {
-                                    self.note(format!("No audio output device: {e}"));
-                                    return Task::none();
-                                }
-                            }
+            Message::PlayReady(request, r, gain) => {
+                let failed = r.as_ref().err().cloned();
+                match self
+                    .playback
+                    .ready(request, r, gain, playback::open_default_device)
+                {
+                    Some(Ok(())) => self.note(format!(
+                        "Playing at {:+.1} dB loudness-matched gain (first 2 minutes).",
+                        20. * gain.log10()
+                    )),
+                    Some(Err(e)) => {
+                        if failed.is_some() {
+                            photo_log::error(
+                                Component::App,
+                                Code::Other,
+                                &format!("Validation error: {e}"),
+                            );
                         }
-                        if let Some(p) = self.player.as_mut() {
-                            if let Some(old) = p.sink.take() {
-                                old.stop();
-                            }
-                            match (std::num::NonZero::new(pcm.1), std::num::NonZero::new(pcm.2)) {
-                                (Some(channels), Some(sample_rate)) => {
-                                    let sink = rodio::Player::connect_new(p.device.mixer());
-                                    sink.set_volume(gain);
-                                    sink.append(rodio::buffer::SamplesBuffer::new(
-                                        channels,
-                                        sample_rate,
-                                        (*pcm.0).clone(),
-                                    ));
-                                    p.sink = Some(sink);
-                                    self.note(format!("Playing at {:+.1} dB loudness-matched gain (first 2 minutes).", 20. * gain.log10()));
-                                }
-                                _ => self
-                                    .note("Playback failed: invalid channel count or sample rate"),
-                            }
-                        }
-                    }
-                    Err(e) => {
-                        photo_log::error(
-                            Component::App,
-                            Code::Other,
-                            &format!("Validation error: {e}"),
-                        );
                         self.note(e);
                     }
+                    None => {}
                 }
             }
-            Message::StopAudio => {
-                if let Some(p) = self.player.as_mut()
-                    && let Some(s) = p.sink.take()
-                {
-                    s.stop();
-                }
-                self.playing = None;
-            }
+            Message::StopAudio => self.playback.stop(),
             Message::VideoScrub(t) => {
                 if let Some(i) = self.selected_media
                     && let Some(m) = self.media.get_mut(i)

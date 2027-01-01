@@ -7,6 +7,7 @@
 - **CLI video tracking:** export stops when tracking is uncertain. Review the frames, then pass `--accept-tracking-gaps` to export anyway.
 - **Startup cleanup:** temporary files are left alone while another copy of the app holds the session lock.
 - **Audio preview:** local playback now uses rodio 0.23 and cpal 0.18.
+- **Audio preview fixes:** Stop now also cancels a clip that is still loading, only the last clip chosen plays, and a failed clip is no longer shown as playing. Playback recovers after a sound device is unplugged. Surround files keep their channel order, and the start and end of a clip are no longer cut or played at the wrong speed.
 - **Independent Flattened-Export Verification (`photo-privacy::export_audit`):** Decodes exported raster bytes directly from memory to verify opaque pixel replacement in redacted regions (catching unredacted/blurred regions and transparency holes), residual metadata/code/text findings, SHA-256 and BLAKE3 provenance digests, distinct original preservation, and unsupported container gating (`GIF`, `TIFF`, unknown fail closed).
 - **Accessible Reporting & Regression Suite:** Added `accessible_announcements()` (screen-reader-friendly plain-language status lines omitting sensitive values and stating unexamined categories + non-immunity limits), `to_markdown()`, integration tests in `crates/privacy/tests/export_verification.rs`, and `docs/MEDIA_PRIVACY_VERIFICATION.md`. Experimental adversarial research remains separate; no claim of immunity from recognition, cloning, or model training is made.
 
