@@ -11,6 +11,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod app;
 mod clip;
+mod playback;
 mod theme;
 mod views;
 mod widgets;

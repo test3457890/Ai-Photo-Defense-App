@@ -2835,7 +2835,8 @@ fn media_panel<'a>(app: &'a App, m: &'a MediaEntry, compact: bool) -> El<'a> {
         c = c.push(small(
             "A/B LISTENING (both loudness-matched to -23 LUFS, first 2 minutes)",
         ));
-        let playing = |p: bool| app.playing == Some((app.selected_media.unwrap_or(usize::MAX), p));
+        let playing =
+            |p: bool| app.playback.playing() == Some((app.selected_media.unwrap_or(usize::MAX), p));
         let i = app.selected_media.unwrap_or(0);
         c = c.push(
             row![
