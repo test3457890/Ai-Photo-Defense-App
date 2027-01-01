@@ -27,6 +27,9 @@ pub struct StreamInfo {
     pub codec: String,
     pub sample_rate: u32,
     pub channels: usize,
+    /// Which speaker each channel belongs to: one bit per channel, in the order of WAV files.
+    #[serde(skip)]
+    pub channel_mask: u32,
     pub bits_per_sample: Option<u32>,
     pub frames: Option<u64>,
     pub findings: Vec<Finding>,
@@ -37,7 +40,7 @@ pub struct StreamInfo {
 enum CodecDecoder {
     Symphonia(Box<dyn symphonia::core::codecs::Decoder>),
     #[cfg(feature = "opus")]
-    Opus(craft_audio::opus::Decoder),
+    Opus(craft_audio::opus::Decoder, Option<&'static [usize]>),
 }
 
 pub struct Decoder {
@@ -49,6 +52,53 @@ pub struct Decoder {
     pub decode_errors: u64,
     /// First decoded block, kept when it had to be decoded early to learn the channel count.
     pending: Option<Vec<f32>>,
+}
+
+/// Surround Opus arrives in Vorbis channel order, in which the second channel is the centre. Returns
+/// the order and the speaker mask of WAV files, which every other decoder here already uses.
+#[cfg(feature = "opus")]
+fn opus_surround(channels: usize) -> Option<(&'static [usize], u32)> {
+    Some(match channels {
+        3 => (&[0, 2, 1], 0x007),
+        4 => (&[0, 1, 2, 3], 0x033),
+        5 => (&[0, 2, 1, 3, 4], 0x037),
+        6 => (&[0, 2, 1, 5, 3, 4], 0x03F),
+        7 => (&[0, 2, 1, 6, 5, 3, 4], 0x70F),
+        8 => (&[0, 2, 1, 7, 5, 6, 3, 4], 0x63F),
+        _ => return None,
+    })
+}
+
+/// How much of each channel reaches the left and right speaker when surround sound is played in
+/// stereo. Centre and surround channels are 3 dB quieter (ITU-R BS.775) and the bass effects
+/// channel is left out. Everything is then scaled so that the loudest possible mix does not clip.
+pub fn stereo_mix(channels: usize, mask: u32) -> Vec<[f32; 2]> {
+    const LEFT: u32 = 0x1; // front left
+    const RIGHT: u32 = 0x2;
+    const LFE: u32 = 0x0200_0008;
+    const LEFT_SIDE: u32 = 0x0054_9250; // rear, side, wide, high and top channels on the left
+    const RIGHT_SIDE: u32 = 0x012A_44A0;
+    const HALF: f32 = std::f32::consts::FRAC_1_SQRT_2;
+    // Without a usable mask, take the order of WAV files: left, right, centre, bass, rear, ...
+    let known = mask.count_ones() as usize == channels;
+    let mut bits = (0..32).filter(|b| !known || mask >> b & 1 == 1);
+    let mut mix: Vec<[f32; 2]> = (0..channels)
+        .map(|_| match bits.next().map_or(0, |b| 1u32 << b) {
+            LEFT => [1., 0.],
+            RIGHT => [0., 1.],
+            b if b & LFE != 0 => [0., 0.],
+            b if b & LEFT_SIDE != 0 => [HALF, 0.],
+            b if b & RIGHT_SIDE != 0 => [0., HALF],
+            _ => [HALF, HALF],
+        })
+        .collect();
+    let loudest = (0..2)
+        .map(|side| mix.iter().map(|w| w[side]).sum::<f32>())
+        .fold(1., f32::max);
+    for w in mix.iter_mut().flatten() {
+        *w /= loudest;
+    }
+    mix
 }
 
 fn tag_findings(rev: &MetadataRevision, out: &mut Vec<Finding>) {
@@ -176,6 +226,13 @@ impl Decoder {
                     "unknown".into()
                 }
             });
+        // Mapping family 1 (byte 18 of the header) is the only one with named surround channels.
+        #[cfg(feature = "opus")]
+        let opus_order = p
+            .extra_data
+            .as_deref()
+            .filter(|e| e.starts_with(b"OpusHead") && e.get(18) == Some(&1))
+            .and_then(|_| opus_surround(channels));
         #[cfg(feature = "opus")]
         let (decoder, sample_rate) = if p.codec == symphonia::core::codecs::CODEC_TYPE_OPUS {
             let mut dec = if let Some(extra) = p.extra_data.as_deref()
@@ -188,7 +245,7 @@ impl Decoder {
                     .map_err(|e| anyhow::anyhow!("Invalid Opus stream: {e}"))?
             };
             dec.set_trim_pre_skip(true);
-            (CodecDecoder::Opus(dec), 48_000)
+            (CodecDecoder::Opus(dec, opus_order.map(|o| o.0)), 48_000)
         } else {
             let dec = symphonia::default::get_codecs()
                 .make(p, &DecoderOptions::default())
@@ -206,10 +263,16 @@ impl Decoder {
             codec,
             sample_rate,
             channels,
+            channel_mask: 0,
             bits_per_sample: p.bits_per_sample,
             frames: p.n_frames,
             findings,
             notes: vec![],
+        };
+        #[cfg(feature = "opus")]
+        let info = StreamInfo {
+            channel_mask: opus_order.map_or(0, |o| o.1),
+            ..info
         };
         let id = track.id;
         let mut s = Self {
@@ -288,6 +351,7 @@ impl Decoder {
                             spec.channels.count() == self.info.channels,
                             "Channel layout changed mid-stream"
                         );
+                        self.info.channel_mask = spec.channels.bits();
                         // HE-AAC (SBR/PS): Symphonia decodes only the AAC core, which runs at half
                         // the signalled rate. The container's packet duration is then twice the
                         // decoded frame count; use the core rate so timing stays correct.
@@ -322,7 +386,7 @@ impl Decoder {
                     Err(e) => return Err(e.into()),
                 },
                 #[cfg(feature = "opus")]
-                CodecDecoder::Opus(dec) => match dec.decode(Some(&packet.data)) {
+                CodecDecoder::Opus(dec, order) => match dec.decode(Some(&packet.data)) {
                     Ok(planar) => {
                         let ch = self.info.channels;
                         ensure!(planar.len() == ch, "Opus channel count changed mid-stream");
@@ -335,6 +399,9 @@ impl Decoder {
                             self.decoded_frames <= MAX_FRAMES,
                             "Decoded duration exceeds the 12-hour limit"
                         );
+                        let planar: Vec<_> = (0..ch)
+                            .map(|c| &planar[order.map_or(c, |o| o[c])])
+                            .collect();
                         let mut s = Vec::with_capacity(frames * ch);
                         for f in 0..frames {
                             for c in &planar {
@@ -1007,6 +1074,111 @@ pub(crate) mod tests {
         page
     }
 
+    #[test]
+    fn surround_keeps_speech_and_sides_in_stereo() {
+        const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+        let close = |channels, mask, want: &[[f32; 2]]| {
+            let mix = stereo_mix(channels, mask);
+            assert_eq!(mix.len(), want.len());
+            for (got, want) in mix.iter().flatten().zip(want.iter().flatten()) {
+                assert!((got - want).abs() < 1e-5, "{channels} channels: {mix:?}");
+            }
+        };
+        let (f, m) = (1. / (1. + 2. * H), H / (1. + 2. * H));
+        let front = [[f, 0.], [0., f], [m, m]];
+        let sides = [[m, 0.], [0., m]];
+        // 5.1 with rear or side channels, and an unknown layout
+        let five_one = [&front[..], &[[0., 0.]], &sides].concat();
+        for mask in [0x03F, 0x60F, 0] {
+            close(6, mask, &five_one);
+        }
+        close(5, 0x037, &[&front[..], &sides].concat());
+        close(
+            4,
+            0x033,
+            &[
+                [1. / (1. + H), 0.],
+                [0., 1. / (1. + H)],
+                [H / (1. + H), 0.],
+                [0., H / (1. + H)],
+            ],
+        );
+        close(
+            3,
+            0x007,
+            &[[1. / (1. + H), 0.], [0., 1. / (1. + H)], [H / (1. + H); 2]],
+        );
+        close(2, 0x003, &[[1., 0.], [0., 1.]]);
+        // Every named speaker is heard, on the correct side, and nothing can clip.
+        for bit in (0..26).filter(|b| ![3, 25].contains(b)) {
+            let [l, r] = stereo_mix(1, 1 << bit)[0];
+            assert!(l + r > 0.5, "speaker {bit} is silent");
+        }
+        for (l, r) in [
+            (4, 5),
+            (6, 7),
+            (9, 10),
+            (12, 14),
+            (15, 17),
+            (18, 19),
+            (20, 21),
+            (22, 24),
+        ] {
+            assert_eq!(stereo_mix(1, 1 << l)[0][1], 0., "speaker {l}");
+            assert_eq!(stereo_mix(1, 1 << r)[0][0], 0., "speaker {r}");
+        }
+        for channels in 1..=MAX_CHANNELS {
+            for side in 0..2 {
+                let sum: f32 = stereo_mix(channels, 0).iter().map(|w| w[side]).sum();
+                assert!(sum <= 1.0001, "{channels} channels can clip: {sum}");
+            }
+        }
+    }
+    #[cfg(feature = "opus")]
+    #[test]
+    fn surround_opus_uses_the_same_channel_order_as_wav() {
+        // RFC 7845 section 5.1.1.2, in Vorbis order, and the speakers of each WAV mask.
+        let names = [
+            "FL FC FR",
+            "FL FR RL RR",
+            "FL FC FR RL RR",
+            "FL FC FR RL RR LFE",
+            "FL FC FR SL SR RC LFE",
+            "FL FC FR SL SR RL RR LFE",
+        ];
+        let wav = [
+            "FL", "FR", "FC", "LFE", "RL", "RR", "", "", "RC", "SL", "SR",
+        ];
+        for n in names {
+            let vorbis: Vec<_> = n.split(' ').collect();
+            let (order, mask) = opus_surround(vorbis.len()).unwrap();
+            let got: Vec<_> = order.iter().map(|i| vorbis[*i]).collect();
+            let want: Vec<_> = (0..11)
+                .filter(|b| mask >> b & 1 == 1)
+                .map(|b| wav[b])
+                .collect();
+            assert_eq!(got, want);
+        }
+        for n in [0, 1, 2, 9] {
+            assert!(opus_surround(n).is_none());
+        }
+    }
+    #[test]
+    fn a_wav_file_states_its_speakers() {
+        let spec = hound::WavSpec {
+            channels: 6,
+            sample_rate: 48_000,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let mut out = std::io::Cursor::new(vec![]);
+        let mut w = hound::WavWriter::new(&mut out, spec).unwrap();
+        (0..6 * 480).for_each(|_| w.write_sample(1_000i16).unwrap());
+        w.finalize().unwrap();
+        let d =
+            Decoder::open_source(Box::new(std::io::Cursor::new(out.into_inner())), None).unwrap();
+        assert_eq!((d.info.channels, d.info.channel_mask), (6, 0x3F));
+    }
     #[cfg(feature = "opus")]
     #[test]
     fn opus_in_ogg_decodes_analyzes_and_exports_wav() {

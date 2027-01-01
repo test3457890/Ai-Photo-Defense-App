@@ -1,6 +1,6 @@
 //! Application state, messages and update logic.
 use crate::{
-    playback::{self, Playback},
+    playback::{self, Pcm, Playback},
     theme, views,
 };
 use iced::widget::{image, pane_grid};
@@ -394,14 +394,6 @@ impl std::fmt::Debug for MediaLoad {
         write!(f, "MediaLoad")
     }
 }
-#[derive(Clone)]
-pub struct Pcm(pub Arc<Vec<f32>>, pub u16, pub u32);
-impl std::fmt::Debug for Pcm {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "Pcm({} samples)", self.0.len())
-    }
-}
-
 #[derive(Debug, Clone, Default)]
 pub struct Perf {
     pub cpu: Option<f32>,
@@ -565,6 +557,7 @@ pub enum Message {
     VideoBlur(bool),
     VideoRedact,
     StopAudio,
+    AudioTick,
     ChooseC2paCert,
     C2paCertChosen(Option<PathBuf>),
     ChooseC2paKey,
@@ -1234,22 +1227,6 @@ fn export_media(
             "Export is not available for {container}: protection and re-encoding of this format are not implemented"
         ),
     }
-}
-
-/// Decodes up to two minutes for preview playback.
-fn preview_pcm(path: &Path) -> anyhow::Result<Pcm> {
-    let mut d = photo_media::audio::Decoder::open(path)?;
-    let (ch, rate) = (d.info.channels, d.info.sample_rate);
-    let limit = rate as usize * ch * 120;
-    let mut v = Vec::new();
-    while v.len() < limit {
-        match d.next_block()? {
-            Some(b) => v.extend(b),
-            None => break,
-        }
-    }
-    v.truncate(limit);
-    Ok(Pcm(Arc::new(v), ch as u16, rate))
 }
 
 /// Output dimensions of an edit stack, derived from geometry operations.
@@ -3366,6 +3343,9 @@ impl App {
                 }
             }
             Message::SelectMedia(i) if i < self.media.len() => {
+                if self.selected_media != Some(i) {
+                    self.playback.stop();
+                }
                 self.selected_media = Some(i);
                 self.focus_media = true;
             }
@@ -3477,10 +3457,11 @@ impl App {
                     .map(|l| 10f64.powf((-23. - l) / 20.).clamp(0.05, 4.) as f32)
                     .unwrap_or(1.);
                 let request = self.playback.request((i, processed));
+                let wanted = self.playback.wanted(request);
                 return Task::perform(
                     async move {
                         tokio::task::spawn_blocking(move || {
-                            preview_pcm(&path).map_err(|e| format!("{e:#}"))
+                            playback::decode(&path, wanted).map_err(|e| format!("{e:#}"))
                         })
                         .await
                         .unwrap_or_else(|e| Err(e.to_string()))
@@ -3490,12 +3471,13 @@ impl App {
             }
             Message::PlayReady(request, r, gain) => {
                 let failed = r.as_ref().err().cloned();
+                let part = r.as_ref().map(Pcm::part).unwrap_or_default();
                 match self
                     .playback
                     .ready(request, r, gain, playback::open_default_device)
                 {
                     Some(Ok(())) => self.note(format!(
-                        "Playing at {:+.1} dB loudness-matched gain (first 2 minutes).",
+                        "Playing at {:+.1} dB loudness-matched gain ({part}).",
                         20. * gain.log10()
                     )),
                     Some(Err(e)) => {
@@ -3512,6 +3494,7 @@ impl App {
                 }
             }
             Message::StopAudio => self.playback.stop(),
+            Message::AudioTick => self.playback.poll(std::time::Instant::now()),
             Message::VideoScrub(t) => {
                 if let Some(i) = self.selected_media
                     && let Some(m) = self.media.get_mut(i)
@@ -4182,6 +4165,9 @@ impl App {
         ];
         if self.mode == Mode::Technical {
             subs.push(iced::time::every(Duration::from_secs(2)).map(|_| Message::Tick));
+        }
+        if self.playback.sounding() {
+            subs.push(iced::time::every(Duration::from_millis(250)).map(|_| Message::AudioTick));
         }
         if let Some(i) = self.selected_media
             && self.media.get(i).is_some_and(|m| m.video_playing)
