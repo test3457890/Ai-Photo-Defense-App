@@ -1760,9 +1760,25 @@ fn export_panel(app: &App) -> El<'_> {
             btn("Export all", idle.then_some(Message::Export { accept_unresolved: false, all: true })),
         ]
         .spacing(4),
-        small("Pipeline: edits, redaction flattening, metadata-free encode, reopen and verify. AI protection: unavailable."),
+        small("Regular export: edits, redaction flattening, metadata-free encode, reopen and verify. No AI protection is applied."),
     ]
     .spacing(6);
+    if cfg!(feature = "experimental-clip") {
+        c = c.push(
+            button(text("Experimental CLIP export (selected)").size(FONT))
+                .padding([3, 10])
+                .style(theme::primary)
+                .on_press_maybe(
+                    (idle && app.selected.is_some()).then_some(Message::ExperimentalProtect),
+                ),
+        );
+        c = c.push(small("Requires a reviewed local CLIP model and manifest in Technical > Model Library. PNG only, at most 1 megapixel after edits. Changes pixels but has no demonstrated AI-edit resistance. Fails without a verified model or changed pixels."));
+        if let Some((i, path, ms)) = &app.experimental_export
+            && Some(*i) == app.selected
+        {
+            c = c.push(small(format!("Experimental output: {} ({ms:.0} ms). Use this file for controlled testing; it is not a proven defense.", short(path))));
+        }
+    }
     if let Some(e) = app.current() {
         match &e.export {
             Some(ExportState::Done {

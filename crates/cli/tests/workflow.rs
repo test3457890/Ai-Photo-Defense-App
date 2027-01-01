@@ -9,6 +9,36 @@ fn cli(args: &[&str]) -> std::process::Output {
 fn path(p: &Path) -> &str {
     p.to_str().unwrap()
 }
+#[cfg(feature = "experimental-clip")]
+#[test]
+fn experimental_export_fails_closed_without_verified_model() {
+    let dir = tempfile::tempdir().unwrap();
+    let src = dir.path().join("source.png");
+    let out = dir.path().join("experimental.png");
+    let model = dir.path().join("missing.safetensors");
+    let manifest = dir.path().join("missing.json");
+    std::fs::write(
+        &src,
+        photo_core::encode(
+            &DynamicImage::new_rgb8(16, 16),
+            photo_core::ExportFormat::Png,
+            95,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let run = cli(&[
+        "experimental-clip",
+        path(&src),
+        path(&model),
+        path(&manifest),
+        "--output",
+        path(&out),
+    ]);
+    assert!(!run.status.success());
+    assert!(!out.exists());
+    assert!(!out.with_extension("png.json").exists());
+}
 #[test]
 fn export_report_original_preservation_and_refusal() {
     let dir = tempfile::tempdir().unwrap();

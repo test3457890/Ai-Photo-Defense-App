@@ -102,6 +102,7 @@ See [testing](docs/TESTING.md), [security review](docs/SECURITY_REVIEW.md) and [
 - [User guides](docs/guides/README.md), [design evaluation](docs/design/PART3_DESIGN.md), [benchmarks](docs/BENCHMARKS.md)
 - [Camera compatibility](docs/CAMERA_COMPATIBILITY.md), [hardware compatibility](docs/HARDWARE_COMPATIBILITY.md), [Part 4 specification](docs/PART4_SPECIFICATION.md), [archived video-editor concept](docs/archive/DEFERRED_VIDEO_EDITOR_CONCEPT.md)
 - [Development handoff](HANDOFF.md)
+- [Shared AI-defense agent handoff](docs/research/AGENT_COORDINATION.md) for Claude Code, Google Antigravity, Gemini and Codex
 - [Architecture and SDK](docs/ARCHITECTURE.md)
 - [Model licensing register](docs/research/MODEL_LICENSES.md)
 - [Research and licensing audit](docs/research/AUDIT.md)

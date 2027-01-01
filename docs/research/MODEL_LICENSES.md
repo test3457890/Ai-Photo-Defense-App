@@ -11,6 +11,7 @@ No model weights are bundled, downloaded or loaded by default. Every row below i
 | Segmentation | SAM / SAM 2 | ONNX conversion | Unverified | Unverified | Unverified | Not integrated |
 | Document layout | DocLayout-YOLO | ONNX conversion | Unverified | Unverified | Unverified | Not integrated |
 | Experimental adversarial objective | CLIP ViT-B/32 vision tower | SafeTensors | Independent Rust implementation (MIT) | Per checkpoint | Per checkpoint | Opt-in CLI feature; see EXPERIMENTAL_CLIP.md |
+| Local CLIP research checkpoint | [LAION CLIP ViT-B/32](https://huggingface.co/laion/CLIP-ViT-B-32-laion2B-s34B-b79K) | SafeTensors | [OpenCLIP MIT](https://github.com/mlfoundations/open_clip/blob/main/LICENSE) | MIT as labeled by publisher | Not approved for bundling in this app | Local checksum-verified run completed; see [manifest](model-manifest.laion-clip-vit-b32.json) and [report](CORE_MISSION_RECOVERY.md) |
 
 ## Gate before any model is enabled
 

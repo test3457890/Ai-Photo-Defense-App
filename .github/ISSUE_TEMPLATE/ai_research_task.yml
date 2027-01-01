@@ -1,0 +1,29 @@
+name: AI research task
+description: A scoped task for the shared AI Photo Defense research team
+title: "[AI task] "
+labels: ["ai-team", "status:available"]
+body:
+  - type: markdown
+    attributes:
+      value: "Read docs/research/AGENT_COORDINATION.md before claiming. Use only authorized or synthetic media; never attach personal photos, model weights, or raw service outputs."
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal and scope
+      description: One bounded change or experiment, including the threat and files likely to change.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Completion evidence
+      description: Controls, measurements, quality limit, failure cases, and reproducibility expected to close this issue.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies and blockers
+      description: Model/data licenses, hardware, related issues or PRs, and access needs. Do not paste secrets or private paths.
+    validations:
+      required: false

@@ -6,15 +6,18 @@ Inputs are opaque 8-bit images of at most 1,048,576 pixels and 4096 pixels per s
 
 The optional `clip` feature is not built into the default CLI or desktop. No weights are redistributed. Before using a checkpoint, independently review its publisher, license, exact artifact hash and conversion provenance. A license manifest is an audit record, not legal permission granted by this app.
 
+The feature-enabled desktop build also exposes **Experimental CLIP export (selected)** in the export panel. It requires the feature-enabled `photo-defense` CLI beside the desktop executable, a local checkpoint and reviewed manifest selected in **Technical > Model Library**, and an existing output folder. The action applies current edits and privacy review before the CLIP run, then refuses publication if the final decoded pixels did not change, exceeded the channel budget, or failed privacy verification. It writes a PNG and JSON sidecar. The regular export action remains metadata-only and explicitly says that no AI protection was applied. This is an experimental output for controlled testing, not an effectiveness claim.
+
 ```sh
 cargo build --locked -p photo-cli --features experimental-clip
+cargo build --locked -p photo-desktop -p photo-cli --features experimental-clip
 photo-defense verify-model /path/to/model.safetensors /path/to/reviewed-manifest.json
 photo-defense experimental-clip photo.png /path/to/model.safetensors /path/to/reviewed-manifest.json --output experiment.png --epsilon 4 --steps 10
 ```
 
 Manifest schema 2 separates `local_use_approved` (required to load the weights locally) from `redistribution_approved` and `commercial_use_permitted` (recorded for future installers; not needed locally). Do not set it true merely because an artifact is downloadable. The shipped [manifest example](research/model-manifest.example.json) is deliberately not approved and cannot be used to claim successful verification.
 
-Output is PNG with a JSON sidecar. Quantized samples are checked against the requested integer pixel budget. Reports include model and image hashes, loss trace, feature energy before and after, pixel quality and `ai_efficacy: not evaluated`. A model loss improvement is not a protection score. Runtime and memory requirements can be substantial on CPU. Cancellation is exposed through the engine SDK but not yet wired to CLI Ctrl+C; interrupting before publication produces no final image.
+Output is PNG with a JSON sidecar. Quantized samples are checked against the requested integer pixel budget. Reports include model and image hashes, loss trace, feature energy before and after, pixel quality and `ai_efficacy: not evaluated`. A model loss improvement is not a protection score. Runtime and memory requirements can be substantial on CPU. The experimental desktop Cancel action terminates its CLI subprocess and saves no experimental export. Direct CLI Ctrl+C handling is not yet implemented.
 
 ## Reproducibility smoke test
 

@@ -1,5 +1,7 @@
 # AI Photo Defense development handoff
 
+For current AI-defense research and cross-agent coordination, use [the shared research handoff](docs/research/AGENT_COORDINATION.md) and [the measured Phase 2 pilot](docs/research/PHASE2_PILOT.md). The sections below are historical development snapshots.
+
 ## Real-world validation (2026-11-27)
 
 Every remaining "untested" item that could be tested on this machine was run on real media and real models; results and the nine bugs they exposed are in [docs/PART5_VALIDATION_REPORT.md](docs/PART5_VALIDATION_REPORT.md#real-media-and-real-model-validation-2026-11-27). Headline: video, Opus and Whisper work on real files; the Rust ECAPA now matches SpeechBrain exactly; **voice protection does not transfer to a second model and is not protection**. Still impossible here: voice-assistant devices, a CA-issued C2PA certificate, real cloning systems.
