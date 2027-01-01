@@ -8,13 +8,14 @@ use anyhow::{Context, Result, bail, ensure};
 use photo_privacy::{Category, Evidence, Finding, Source};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{CODEC_TYPE_NULL, DecoderOptions};
+use symphonia::core::codecs::audio::{
+    AudioDecoder, AudioDecoderOptions, well_known::CODEC_ID_OPUS,
+};
 use symphonia::core::errors::Error as SymError;
-use symphonia::core::formats::{FormatOptions, FormatReader};
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, FormatReader, TrackType};
 use symphonia::core::io::{MediaSource, MediaSourceStream};
-use symphonia::core::meta::{MetadataOptions, MetadataRevision, StandardTagKey};
-use symphonia::core::probe::Hint;
+use symphonia::core::meta::{MetadataOptions, MetadataRevision, RawValue, StandardTag};
 
 pub const MAX_SAMPLE_RATE: u32 = 768_000;
 pub const MAX_CHANNELS: usize = 32;
@@ -35,7 +36,7 @@ pub struct StreamInfo {
 }
 
 enum CodecDecoder {
-    Symphonia(Box<dyn symphonia::core::codecs::Decoder>),
+    Symphonia(Box<dyn AudioDecoder>),
     #[cfg(feature = "opus")]
     Opus(craft_audio::opus::Decoder),
 }
@@ -51,6 +52,9 @@ pub struct Decoder {
     pending: Option<Vec<f32>>,
 }
 
+/// Sub-field that holds the name of an ID3 TXXX frame (`symphonia_metadata` `TXXX_DESCRIPTION`).
+const TXXX_DESCRIPTION: &str = "DESCRIPTION";
+
 fn tag_findings(rev: &MetadataRevision, out: &mut Vec<Finding>) {
     let f = |c: Category, d: &str| {
         Finding::new(
@@ -62,27 +66,52 @@ fn tag_findings(rev: &MetadataRevision, out: &mut Vec<Finding>) {
             None,
         )
     };
-    for t in rev.tags() {
-        let key = t.key.to_ascii_lowercase();
-        let cat = match t.std_key {
+    // Track-level tags (for example in Matroska) matter as much as file-level ones.
+    let containers =
+        || std::iter::once(&rev.media).chain(rev.per_track.iter().map(|t| &t.metadata));
+    for t in containers().flat_map(|c| &c.tags) {
+        // ID3 user-defined frames (TXXX) keep their name in a sub-field, not in the key.
+        let name = t.raw.sub_fields.iter().flatten().find_map(|s| {
+            matches!(&s.value, RawValue::String(v) if s.field == TXXX_DESCRIPTION)
+                .then(|| s.value.to_string())
+        });
+        let key = format!("{} {}", t.raw.key, name.unwrap_or_default()).to_ascii_lowercase();
+        let cat = match &t.std {
             Some(
-                StandardTagKey::Comment | StandardTagKey::Description | StandardTagKey::Lyrics,
+                StandardTag::Comment(_) | StandardTag::Description(_) | StandardTag::Lyrics(_),
             ) => (Category::Comment, "Comment, description or lyrics tag"),
             Some(
-                StandardTagKey::Date | StandardTagKey::OriginalDate | StandardTagKey::ReleaseDate,
+                StandardTag::DigitizedDate(_)
+                | StandardTag::EncodingDate(_)
+                | StandardTag::OriginalRecordingDate(_)
+                | StandardTag::OriginalRecordingTime(_)
+                | StandardTag::OriginalRecordingYear(_)
+                | StandardTag::OriginalReleaseDate(_)
+                | StandardTag::OriginalReleaseTime(_)
+                | StandardTag::OriginalReleaseYear(_)
+                | StandardTag::PurchaseDate(_)
+                | StandardTag::RecordingDate(_)
+                | StandardTag::RecordingTime(_)
+                | StandardTag::RecordingYear(_)
+                | StandardTag::ReleaseDate(_)
+                | StandardTag::ReleaseTime(_)
+                | StandardTag::ReleaseYear(_)
+                | StandardTag::TaggingDate(_)
+                | StandardTag::WrittenDate(_),
             ) => (Category::Timestamp, "Date tag"),
             Some(
-                StandardTagKey::Encoder
-                | StandardTagKey::EncoderSettings
-                | StandardTagKey::EncodedBy,
+                StandardTag::Encoder(_)
+                | StandardTag::EncoderSettings(_)
+                | StandardTag::EncodedBy(_),
             ) => (Category::DeviceInformation, "Encoder or software tag"),
             Some(
-                StandardTagKey::Artist
-                | StandardTagKey::Composer
-                | StandardTagKey::Performer
-                | StandardTagKey::Writer
-                | StandardTagKey::Conductor,
+                StandardTag::Artist(_)
+                | StandardTag::Composer(_)
+                | StandardTag::Performer(_)
+                | StandardTag::Writer(_)
+                | StandardTag::Conductor(_),
             ) => (Category::TextMetadata, "Artist or contributor tags"),
+            Some(StandardTag::RecordingLocation(_)) => (Category::GpsLocation, "Location tag"),
             _ if key.contains("gps") || key.contains("location") || key.contains("geo") => {
                 (Category::GpsLocation, "Location tag")
             }
@@ -93,7 +122,7 @@ fn tag_findings(rev: &MetadataRevision, out: &mut Vec<Finding>) {
         };
         out.push(f(cat.0, cat.1));
     }
-    if !rev.visuals().is_empty() {
+    if containers().any(|c| !c.visuals.is_empty()) {
         out.push(f(Category::EmbeddedImage, "Embedded cover art"));
     }
 }
@@ -125,32 +154,36 @@ impl Decoder {
         if let Some(e) = ext {
             hint.with_extension(e);
         }
-        let mut probed = symphonia::default::get_probe()
-            .format(
+        let mut format = symphonia::default::get_probe()
+            .probe(
                 &hint,
                 mss,
-                &FormatOptions::default(),
-                &MetadataOptions::default(),
+                FormatOptions::default(),
+                MetadataOptions::default(),
             )
             .context("Unsupported or corrupted audio container")?;
         let mut findings = vec![];
-        if let Some(m) = probed.metadata.get()
-            && let Some(rev) = m.current()
+        // Tags outside the container (ID3, APE) and inside it arrive as separate revisions, oldest
+        // first. Popping keeps the newest one, so read that one after the loop.
         {
-            tag_findings(rev, &mut findings);
-        }
-        if let Some(rev) = probed.format.metadata().current() {
-            tag_findings(rev, &mut findings);
+            let mut log = format.metadata();
+            while let Some(rev) = log.pop() {
+                tag_findings(&rev, &mut findings);
+            }
+            if let Some(rev) = log.current() {
+                tag_findings(rev, &mut findings);
+            }
         }
         let mut seen = std::collections::HashSet::new();
         findings.retain(|f| seen.insert(f.description.clone()));
-        let format = probed.format;
         let track = format
-            .tracks()
-            .iter()
-            .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+            .first_track_known_codec(TrackType::Audio)
             .context("No decodable audio track")?;
-        let p = &track.codec_params;
+        let p = track
+            .codec_params
+            .as_ref()
+            .and_then(|c| c.audio())
+            .context("No decodable audio track")?;
         let sample_rate = p.sample_rate.context("Unknown sample rate")?;
         ensure!(
             (1..=MAX_SAMPLE_RATE).contains(&sample_rate),
@@ -158,26 +191,28 @@ impl Decoder {
         );
         // Some containers (for example AAC in MP4) only reveal the channel count once a packet is
         // decoded; 0 means "learn it from the first decoded packet".
-        let channels = p.channels.map(|c| c.count()).unwrap_or(0);
+        let channels = p.channels.as_ref().map(|c| c.count()).unwrap_or(0);
         ensure!(channels <= MAX_CHANNELS, "Invalid channel count {channels}");
-        if let Some(n) = p.n_frames {
+        if let Some(n) = track.num_frames {
             ensure!(
                 n <= MAX_FRAMES,
                 "Declared duration exceeds the 12-hour limit"
             );
         }
         let codec = symphonia::default::get_codecs()
-            .get_codec(p.codec)
-            .map(|d| d.short_name.to_string())
+            .get_audio_decoder(p.codec)
+            .map(|d| d.codec.info.short_name.to_string())
             .unwrap_or_else(|| {
-                if p.codec == symphonia::core::codecs::CODEC_TYPE_OPUS {
+                if p.codec == CODEC_ID_OPUS {
                     "opus".into()
                 } else {
                     "unknown".into()
                 }
             });
+        // Keep encoder delay and padding, so every encoded sample is analyzed and exported.
+        let options = AudioDecoderOptions::default().gapless(false);
         #[cfg(feature = "opus")]
-        let (decoder, sample_rate) = if p.codec == symphonia::core::codecs::CODEC_TYPE_OPUS {
+        let (decoder, sample_rate) = if p.codec == CODEC_ID_OPUS {
             let mut dec = if let Some(extra) = p.extra_data.as_deref()
                 && extra.starts_with(b"OpusHead")
             {
@@ -191,14 +226,14 @@ impl Decoder {
             (CodecDecoder::Opus(dec), 48_000)
         } else {
             let dec = symphonia::default::get_codecs()
-                .make(p, &DecoderOptions::default())
+                .make_audio_decoder(p, &options)
                 .context("No decoder for this audio codec")?;
             (CodecDecoder::Symphonia(dec), sample_rate)
         };
         #[cfg(not(feature = "opus"))]
         let decoder = CodecDecoder::Symphonia(
             symphonia::default::get_codecs()
-                .make(p, &DecoderOptions::default())
+                .make_audio_decoder(p, &options)
                 .context("No decoder for this audio codec")?,
         );
         let info = StreamInfo {
@@ -207,7 +242,7 @@ impl Decoder {
             sample_rate,
             channels,
             bits_per_sample: p.bits_per_sample,
-            frames: p.n_frames,
+            frames: track.num_frames,
             findings,
             notes: vec![],
         };
@@ -265,35 +300,32 @@ impl Decoder {
         }
         loop {
             let packet = match self.format.next_packet() {
-                Ok(p) => p,
+                Ok(Some(p)) => p,
+                Ok(None) => return Ok(None),
                 Err(SymError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
                     return Ok(None);
                 }
                 Err(SymError::ResetRequired) => return Ok(None),
                 Err(e) => return Err(e.into()),
             };
-            if packet.track_id() != self.track {
+            if packet.track_id != self.track {
                 continue;
             }
             match &mut self.decoder {
                 CodecDecoder::Symphonia(dec) => match dec.decode(&packet) {
                     Ok(buf) => {
-                        let spec = *buf.spec();
+                        let n = buf.spec().channels().count();
                         if self.info.channels == 0 {
-                            let n = spec.channels.count();
                             ensure!((1..=MAX_CHANNELS).contains(&n), "Invalid channel count {n}");
                             self.info.channels = n;
                         }
-                        ensure!(
-                            spec.channels.count() == self.info.channels,
-                            "Channel layout changed mid-stream"
-                        );
+                        ensure!(n == self.info.channels, "Channel layout changed mid-stream");
                         // HE-AAC (SBR/PS): Symphonia decodes only the AAC core, which runs at half
                         // the signalled rate. The container's packet duration is then twice the
                         // decoded frame count; use the core rate so timing stays correct.
                         if self.decoded_frames == 0
                             && buf.frames() > 0
-                            && packet.dur == 2 * buf.frames() as u64
+                            && packet.block_dur().get() == 2 * buf.frames() as u64
                             && self.info.codec.to_ascii_lowercase().contains("aac")
                         {
                             self.info.sample_rate /= 2;
@@ -302,9 +334,8 @@ impl Decoder {
                                 self.info.sample_rate, self.info.channels
                             ));
                         }
-                        let mut sb = SampleBuffer::<f32>::new(buf.capacity() as u64, spec);
-                        sb.copy_interleaved_ref(buf);
-                        let s = sb.samples().to_vec();
+                        let mut s = Vec::<f32>::new();
+                        buf.copy_to_vec_interleaved(&mut s);
                         self.decoded_frames += (s.len() / self.info.channels) as u64;
                         ensure!(
                             self.decoded_frames <= MAX_FRAMES,
@@ -1049,5 +1080,91 @@ pub(crate) mod tests {
         assert!(exp.verified);
         let cmp = compare(&in_ogg, &out_wav).unwrap();
         assert_eq!(cmp.length_difference_frames, 0);
+    }
+
+    /// Ten silent MPEG-1 Layer III frames (44.1 kHz, 128 kbit/s, stereo).
+    fn silent_mp3_frames() -> Vec<u8> {
+        let mut frame = vec![0u8; 417];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x90, 0x00]);
+        frame.repeat(10)
+    }
+
+    #[test]
+    fn id3_tags_outside_the_audio_stream_are_reported() {
+        let mut body = Vec::new();
+        for (id, data) in [
+            (b"TPE1", b"\0Test Artist".as_slice()),
+            (b"TSSE", b"\0Test Encoder".as_slice()),
+            (b"TYER", b"\x002026".as_slice()),
+            (b"COMM", b"\0eng\0Test comment".as_slice()),
+            (b"TXXX", b"\0location\0+40-070/".as_slice()),
+            (b"APIC", b"\0image/png\0\x03\0\x89PNG\r\n\x1a\n".as_slice()),
+        ] {
+            body.extend_from_slice(id);
+            body.extend_from_slice(&(data.len() as u32).to_be_bytes());
+            body.extend_from_slice(&[0, 0]);
+            body.extend_from_slice(data);
+        }
+        let n = body.len();
+        let mut front = b"ID3\x03\0\0\0\0".to_vec();
+        front.extend_from_slice(&[(n >> 7) as u8, (n & 0x7f) as u8]);
+        front.extend_from_slice(&body);
+        front.extend_from_slice(&silent_mp3_frames());
+        let info = Decoder::open_source(Box::new(std::io::Cursor::new(front)), Some("mp3"))
+            .unwrap()
+            .info;
+        let found: Vec<&str> = info.findings.iter().map(|f| &*f.description).collect();
+        for want in [
+            "Artist or contributor tags",
+            "Encoder or software tag",
+            "Date tag",
+            "Comment, description or lyrics tag",
+            "Embedded cover art",
+            "Location tag",
+        ] {
+            assert!(found.contains(&want), "missing {want}: {found:?}");
+        }
+
+        // ID3v1 sits in the last 128 bytes: title, artist, album, year, comment, genre.
+        let mut end = silent_mp3_frames();
+        let mut v1 = [0u8; 128];
+        v1[..3].copy_from_slice(b"TAG");
+        v1[33..44].copy_from_slice(b"Test Artist");
+        end.extend_from_slice(&v1);
+        let info = Decoder::open_source(Box::new(std::io::Cursor::new(end)), Some("mp3"))
+            .unwrap()
+            .info;
+        assert!(
+            info.findings
+                .iter()
+                .any(|f| f.description == "Artist or contributor tags"),
+            "{:?}",
+            info.findings
+        );
+    }
+
+    #[test]
+    fn wav_info_tags_are_reported() {
+        let info_list = b"INFOIART\x0c\0\0\0Test Artist\0ISFT\x0e\0\0\0Test Encoder\0\0";
+        let mut body = b"WAVEfmt \x10\0\0\0\x01\0\x01\0".to_vec();
+        body.extend_from_slice(&44_100u32.to_le_bytes());
+        body.extend_from_slice(&88_200u32.to_le_bytes());
+        body.extend_from_slice(&[2, 0, 16, 0]);
+        body.extend_from_slice(b"LIST");
+        body.extend_from_slice(&(info_list.len() as u32).to_le_bytes());
+        body.extend_from_slice(info_list);
+        body.extend_from_slice(b"data");
+        body.extend_from_slice(&200u32.to_le_bytes());
+        body.extend_from_slice(&[0; 200]);
+        let mut wav = b"RIFF".to_vec();
+        wav.extend_from_slice(&(body.len() as u32).to_le_bytes());
+        wav.extend_from_slice(&body);
+        let info = Decoder::open_source(Box::new(std::io::Cursor::new(wav)), Some("wav"))
+            .unwrap()
+            .info;
+        let found: Vec<&str> = info.findings.iter().map(|f| &*f.description).collect();
+        for want in ["Artist or contributor tags", "Encoder or software tag"] {
+            assert!(found.contains(&want), "missing {want}: {found:?}");
+        }
     }
 }
